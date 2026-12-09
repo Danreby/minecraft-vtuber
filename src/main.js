@@ -17,6 +17,9 @@ import { prepareSkin, loadImage } from './skin.js';
 const $ = (id) => document.getElementById(id);
 // /overlay = the OBS Browser Source: no UI, no webcam, just the model driven by the control page.
 const OVERLAY = location.pathname.startsWith('/overlay') || new URLSearchParams(location.search).has('overlay');
+// ?perfprobe records how long each frame() takes into window.__perf (last 600), for performance checks.
+const PERF_PROBE = new URLSearchParams(location.search).has('perfprobe');
+if (PERF_PROBE) window.__perf = [];
 
 class App {
   async init() {
@@ -67,7 +70,12 @@ class App {
     this.last = this.lastRender = this.lastPoseSent = performance.now();
     this.renderCount = 0; this.renderFps = 0; this.fpsT = this.last;
     this.applyPerf();
-    this.stage.renderer.setAnimationLoop(() => this.frame());
+    this.stage.renderer.setAnimationLoop(PERF_PROBE ? () => {
+      const t0 = performance.now();
+      this.frame();
+      window.__perf.push(performance.now() - t0);
+      if (window.__perf.length > 600) window.__perf.shift();
+    } : () => this.frame());
     if (OVERLAY) return;   // the overlay only draws what the control page sends
 
     this.stage.controls.addEventListener('end', () => { this.settings.scene.camera = this.stage.getCamera(); this.save(); });
@@ -82,6 +90,7 @@ class App {
     if (preferLocal) this.pushState();
 
     // Load the tracking model in the background so the page appears immediately.
+    this.tracker.delegatePref = this.settings.perf.delegate;
     this.trackerReady = this.tracker.init().then(() => this.applyArms()).catch((e) => { console.error(e); this.status(`Face tracking failed to load: ${e.message}`, 'err'); throw e; });
     // Turn the webcam/mic back on if they were on last time.
     if (this.settings.tracking.autoStart || new URLSearchParams(location.search).has('autostart')) this.startCamera();
@@ -235,7 +244,8 @@ class App {
     if (t.running) {
       parts.push(`Tracking <b>${t.fps.toFixed(0)}</b> fps`);
       if (cam) parts.push(`Webcam ${cam.width}×${cam.height} @ ${Math.round(cam.fps)}`);
-      parts.push(`Face ${t.faceMs.toFixed(1)} ms` + (t.pose ? ` · Body ${t.poseMs.toFixed(1)} ms` : ''));
+      parts.push(`Face ${t.faceMs.toFixed(1)} ms` + (t.bodyOn ? ` · Body ${t.poseMs.toFixed(1)} ms` : ''));
+      parts.push(`Modo ${t.mode === 'worker' ? 'worker' : 'principal'} · Descartados ${t.dropped.toFixed(0)}/s`);
     }
     el.innerHTML = parts.join('<span class="sep">|</span>');
   }

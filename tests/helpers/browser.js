@@ -12,7 +12,7 @@ async function launch() {
   const browser = await chromium.launch({
     channel: 'chrome',
     headless: true,
-    args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--enable-unsafe-swiftshader'],
+    args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', ...(process.env.MCVT_GPU ? ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] : ['--enable-unsafe-swiftshader'])],
   });
   const context = await browser.newContext({ viewport: { width: 1400, height: 860 } });
   const base = `http://localhost:${srv.port}`;

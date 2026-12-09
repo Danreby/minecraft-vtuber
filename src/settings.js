@@ -86,6 +86,7 @@ export const DEFAULTS = () => ({
     maxFps: 0,               // render frame cap, 0 = match the display
     shadowSize: 2048,        // shadow map resolution
     showFps: false,
+    delegate: 'auto',        // tracking processor: auto (GPU, CPU if that fails) | GPU | CPU
   },
   animation: {
     breathing: 1.0,

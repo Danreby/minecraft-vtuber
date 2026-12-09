@@ -193,6 +193,9 @@ export function buildGui(app) {
   const restartCam = () => { save(); if (app.tracker.running) app.startCamera(); };
   const perf = () => { app.applyPerf(); save(); };
   fPerf.add(s.perf, 'showFps').name('Show FPS counter').onChange(perf);
+  // On integrated graphics the GPU is busy with the game and CPU tracking is often faster.
+  fPerf.add(s.perf, 'delegate', { 'Auto (GPU first)': 'auto', 'GPU': 'GPU', 'CPU': 'CPU' }).name('Tracking processor')
+    .onChange(() => { save(); app.toast('Tracking processor changed. Reload the page (or restart the app) to apply it.'); });
   fPerf.add({ go: () => app.fastPreset() }, 'go').name('⚡ Fast preset (slower PCs)');
   fPerf.add(s.perf, 'cameraFps', { '30 fps': 30, '60 fps (if your webcam supports it)': 60 }).name('Webcam frame rate').onChange(restartCam);
   fPerf.add(s.perf, 'cameraRes', { '640×480 (faster)': '480p', '1280×720': '720p' }).name('Webcam resolution').onChange(restartCam);

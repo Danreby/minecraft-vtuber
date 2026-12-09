@@ -14,22 +14,26 @@ const exists = (url) => fetch(url, { method: 'HEAD' }).then((r) => r.ok).catch((
 export class FaceTracker {
   constructor(video) {
     this.video = video;
-    this.landmarker = null;
+    this.landmarker = null;   // main-thread fallback only
+    this.pose = null;         // main-thread fallback only: body pose landmarker
+    this.worker = null;       // MediaPipe runs here when available
+    this.mode = 'main';       // 'worker' | 'main'
     this.stream = null;
     this.lastVideoTime = -1;
     this.raw = null;          // latest measurement
     this.landmarks = null;    // latest face landmarks (normalised image coords)
     this.lastLandmarks = null;
     this.seq = 0;             // increments for every processed video frame
-    this.bodyEvery = 1;       // run the body tracker every Nth frame
+    this._bodyEvery = 1;      // run the body tracker every Nth frame
     this.faceMs = 0; this.poseMs = 0;   // smoothed cost of each tracker, milliseconds
-    this.pose = null;         // body pose landmarker (arms), created on demand
     this.poseQuality = null;
     this.poseImage = null;    // latest pose landmarks, normalised image coords (+ visibility)
     this.poseWorld = null;    // latest pose landmarks, metres, hip-centred
     this.lastSeen = 0;
     this.fps = 0;
-    this._frames = 0; this._fpsT = performance.now();
+    this.dropped = 0;         // webcam frames skipped per second because the worker was busy
+    this._frames = 0; this._drops = 0; this._fpsT = performance.now();
+    this._busy = false; this._pending = false; this._busySince = 0; this._result = null; this._gen = 0;
     this._m = new THREE.Matrix4();
     this._e = new THREE.Euler();
     this._q = new THREE.Quaternion();
@@ -37,7 +41,47 @@ export class FaceTracker {
     this._s = new THREE.Vector3();
   }
 
+  get bodyEvery() { return this._bodyEvery; }
+  set bodyEvery(n) {
+    this._bodyEvery = Math.max(1, n | 0);
+    this.worker?.postMessage({ type: 'bodyEvery', n: this._bodyEvery });
+  }
+
+  /** Is body (arm) tracking switched on? */
+  get bodyOn() { return this.mode === 'worker' ? !!this.poseQuality : !!this.pose; }
+
   async init() {
+    const face = (await exists(LOCAL_MODEL)) ? LOCAL_MODEL : REMOTE_MODEL;
+    const q = new URLSearchParams(location.search);
+    const noWorker = q.has('noworker');   // test hook: force the fallback
+    this.delegatePref = q.get('delegate') || this.delegatePref || 'auto';
+    if (!noWorker && await this.startWorker(new URL(face, location.href).href)) return;
+    await this.initMain(face);
+  }
+
+  /** Try to run MediaPipe in a worker. Resolves false (and cleans up) if it can't start. */
+  startWorker(faceModel) {
+    let w;
+    try { w = new Worker('/src/tracker-worker.js', { type: 'module' }); }
+    catch (e) { console.warn('Tracking worker unavailable, using the main thread', e); return Promise.resolve(false); }
+    return new Promise((resolve) => {
+      const fail = (why) => { console.warn('Tracking worker failed, using the main thread:', why); w.terminate(); resolve(false); };
+      const timer = setTimeout(() => fail('timeout'), 15000);
+      w.onerror = (e) => { clearTimeout(timer); fail(e.message || 'error'); };
+      w.onmessage = ({ data }) => {
+        if (data.type === 'ready') {
+          clearTimeout(timer);
+          this.worker = w; this.mode = 'worker'; this.delegate = data.delegate;
+          w.onerror = (e) => console.error('Tracking worker error', e);
+          w.onmessage = ({ data: m }) => this.onWorker(m);
+          resolve(true);
+        } else if (data.type === 'error') { clearTimeout(timer); fail(data.message); }
+      };
+      w.postMessage({ type: 'init', wasm: new URL(WASM, location.href).href, faceModel, poseModel: null, bodyEvery: this._bodyEvery, delegate: this.delegatePref });
+    });
+  }
+
+  async initMain(model) {
     const fileset = (this.fileset = await FilesetResolver.forVisionTasks(WASM));
     const opts = (path, delegate) => ({
       baseOptions: { modelAssetPath: path, delegate },
@@ -49,25 +93,29 @@ export class FaceTracker {
       outputFaceBlendshapes: true,
       outputFacialTransformationMatrixes: true,
     });
-    const ok = await fetch(LOCAL_MODEL, { method: 'HEAD' }).then((r) => r.ok).catch(() => false);
-    const model = ok ? LOCAL_MODEL : REMOTE_MODEL;
     try {
+      if (this.delegatePref === 'CPU') throw new Error('CPU chosen');
       this.landmarker = await FaceLandmarker.createFromOptions(fileset, opts(model, 'GPU'));
     } catch (e) {
       console.warn('GPU delegate failed, using CPU', e);
       this.landmarker = await FaceLandmarker.createFromOptions(fileset, opts(model, 'CPU'));
     }
+    this.mode = 'main';
   }
 
   /** Turn body/arm tracking on (quality: 'lite' | 'full') or off (null). */
   async setPose(quality) {
     if (quality === this.poseQuality) return;
-    this.pose?.close();
-    this.pose = null;
     this.poseQuality = quality;
     this.poseImage = this.poseWorld = null;
+    const model = !quality ? null : (await exists(POSE_LOCAL(quality))) ? POSE_LOCAL(quality) : POSE_REMOTE(quality);
+    if (this.mode === 'worker') {
+      this.worker.postMessage({ type: 'pose', model: model && new URL(model, location.href).href });
+      return;
+    }
+    this.pose?.close();
+    this.pose = null;
     if (!quality) return;
-    const model = (await exists(POSE_LOCAL(quality))) ? POSE_LOCAL(quality) : POSE_REMOTE(quality);
     const opts = (delegate) => ({
       baseOptions: { modelAssetPath: model, delegate },
       runningMode: 'VIDEO',
@@ -77,7 +125,7 @@ export class FaceTracker {
       minTrackingConfidence: 0.5,
     });
     let pose;
-    try { pose = await PoseLandmarker.createFromOptions(this.fileset, opts('GPU')); }
+    try { if (this.delegatePref === 'CPU') throw new Error('CPU chosen'); pose = await PoseLandmarker.createFromOptions(this.fileset, opts('GPU')); }
     catch (e) { console.warn('Pose GPU delegate failed, using CPU', e); pose = await PoseLandmarker.createFromOptions(this.fileset, opts('CPU')); }
     if (this.poseQuality === quality) this.pose = pose; else pose.close();   // switched again while loading
   }
@@ -109,7 +157,7 @@ export class FaceTracker {
       };
       this.video.requestVideoFrameCallback(onFrame);
     }
-    this._frames = 0; this._fpsT = performance.now();
+    this._frames = 0; this._drops = 0; this._fpsT = performance.now();
   }
 
   stop() {
@@ -119,6 +167,8 @@ export class FaceTracker {
     this.raw = null;
     this.landmarks = this.lastLandmarks = null;
     this.poseImage = this.poseWorld = null;
+    this._gen++;               // results still in flight belong to the old stream
+    this._busy = false; this._pending = false; this._result = null;
   }
 
   get running() { return !!this.stream; }
@@ -134,42 +184,114 @@ export class FaceTracker {
     return devices.filter((d) => d.kind === 'videoinput');
   }
 
-  /** Call every animation frame. Returns true when a new measurement arrived. */
+  /** True when the webcam has delivered a frame we haven't looked at yet. */
+  takeNewFrame() {
+    const v = this.video;
+    if ('requestVideoFrameCallback' in v && !document.hidden) {   // frame callbacks pause while hidden
+      if (!this.newFrame) return false;
+      this.newFrame = false;
+      return true;
+    }
+    if (v.currentTime === this.lastVideoTime) return false;
+    this.lastVideoTime = v.currentTime;
+    return true;
+  }
+
+  /**
+   * Call every animation frame (or tick). Returns true when a new measurement arrived.
+   * Worker mode: hands new webcam frames to the worker (one in flight at most, extra
+   * frames are dropped so latency never builds up) and applies the latest result.
+   */
   poll() {
     const v = this.video;
-    if (!this.landmarker || !this.stream || v.readyState < 2) return false;
-    if ('requestVideoFrameCallback' in v && !document.hidden) {   // frame callbacks pause while hidden
-      if (!this.newFrame) return false;              // no new webcam frame since last time
-      this.newFrame = false;
-    } else {
-      if (v.currentTime === this.lastVideoTime) return false;
-      this.lastVideoTime = v.currentTime;
+    if (this.mode === 'worker') {
+      if (!this.worker || !this.stream) return false;
+      const now = performance.now();
+      // Watchdog: a frame lost in the worker (camera unplugged mid-frame, GPU hiccup) must not stall tracking.
+      if (this._busy && now - this._busySince > 1000) { this._busy = false; this._drops++; }
+      if (v.readyState >= 2 && this.takeNewFrame()) {
+        // Busy: remember that a newer frame is waiting (it's sent as soon as the worker is
+        // free). A frame that was already waiting is superseded, i.e. dropped.
+        if (this._busy) { if (this._pending) this._drops++; this._pending = true; }
+        else this.sendFrame(now);
+      }
+      this.countFps(now, false);
+      const r = this._result;
+      if (!r) return false;
+      this._result = null;
+      this.applyResult(r);
+      return true;
     }
+    if (!this.landmarker || !this.stream || v.readyState < 2) return false;
+    if (!this.takeNewFrame()) return false;
     const ts = performance.now();
     const res = this.landmarker.detectForVideo(v, ts);
     const tFace = performance.now();
     this._poseTick = (this._poseTick || 0) + 1;
-    if (this.pose && this._poseTick >= this.bodyEvery) {
+    let pose = null, poseRan = false, poseMs = 0;
+    if (this.pose && this._poseTick >= this._bodyEvery) {
       this._poseTick = 0;
       const pr = this.pose.detectForVideo(v, ts);
-      this.poseImage = pr.landmarks?.[0] ?? null;
-      this.poseWorld = pr.worldLandmarks?.[0] ?? null;
-      this.poseMs += (performance.now() - tFace - this.poseMs) * 0.1;
+      pose = { image: pr.landmarks?.[0] ?? null, world: pr.worldLandmarks?.[0] ?? null };
+      poseRan = true;
+      poseMs = performance.now() - tFace;
     }
-    this.faceMs += (tFace - ts - this.faceMs) * 0.1;
-    this._frames++;
-    const now = performance.now();
-    if (now - this._fpsT > 1000) { this.fps = (this._frames * 1000) / (now - this._fpsT); this._frames = 0; this._fpsT = now; }
+    const m = res.facialTransformationMatrixes?.[0];
+    const blendshapes = {};
+    for (const c of res.faceBlendshapes?.[0]?.categories ?? []) blendshapes[c.categoryName] = c.score;
+    this.applyResult({
+      face: res.faceLandmarks?.[0] || m ? { matrix: m ? m.data : null, blendshapes, landmarks: res.faceLandmarks?.[0] ?? null } : null,
+      pose, poseRan, faceMs: tFace - ts, poseMs,
+    });
+    return true;
+  }
 
+  sendFrame(now) {
+    const gen = this._gen, seq = this.seq + 1;
+    this._busy = true; this._busySince = now;
+    createImageBitmap(this.video).then((bitmap) => {
+      if (gen !== this._gen || !this.worker) { bitmap.close(); this._busy = false; return; }
+      this.worker.postMessage({ type: 'frame', seq, ts: now, bitmap, gen }, [bitmap]);
+    }).catch(() => { this._busy = false; });
+  }
+
+  onWorker(m) {
+    if (m.type !== 'result') return;
+    this._busy = false;
+    if (m.error) console.warn('Tracking worker:', m.error);
+    if (!this.stream) return;
+    this._result = m;          // applied on the next poll(), on the main loop's schedule
+    // Keep the worker busy: if a newer webcam frame came in meanwhile, send it right away.
+    if (this._pending && this.video.readyState >= 2) { this._pending = false; this.sendFrame(performance.now()); }
+  }
+
+  countFps(now, frame) {
+    if (frame) this._frames++;
+    if (now - this._fpsT > 1000) {
+      const s = (now - this._fpsT) / 1000;
+      this.fps = this._frames / s; this.dropped = this._drops / s;
+      this._frames = 0; this._drops = 0; this._fpsT = now;
+    }
+  }
+
+  /** Shared by both modes: turn one tracker result into raw/landmarks/pose fields. */
+  applyResult({ face, pose, poseRan, faceMs, poseMs }) {
+    const now = performance.now();
+    this.faceMs += (faceMs - this.faceMs) * 0.1;
+    if (poseRan) {
+      this.poseImage = pose?.image ?? null;
+      this.poseWorld = pose?.world ?? null;
+      this.poseMs += (poseMs - this.poseMs) * 0.1;
+    }
+    this.countFps(now, true);
     this.seq++;
-    this.landmarks = res.faceLandmarks?.[0] ?? null;
+    this.landmarks = face?.landmarks ?? null;
     if (this.landmarks) this.lastLandmarks = this.landmarks;
-    if (!res.facialTransformationMatrixes?.length) { this.raw = null; return true; }
-    this._m.fromArray(res.facialTransformationMatrixes[0].data);
+    if (!face?.matrix) { this.raw = null; return; }
+    this._m.fromArray(face.matrix);
     this._m.decompose(this._p, this._q, this._s);
     this._e.setFromQuaternion(this._q, 'YXZ');
-    const bs = {};
-    for (const c of res.faceBlendshapes?.[0]?.categories ?? []) bs[c.categoryName] = c.score;
+    const bs = face.blendshapes;
     this.raw = {
       yaw: this._e.y, pitch: this._e.x, roll: this._e.z,
       x: this._p.x, y: this._p.y, z: this._p.z,            // centimetres-ish, camera space
@@ -177,7 +299,6 @@ export class FaceTracker {
       jaw: bs.jawOpen ?? 0,
     };
     this.lastSeen = now;
-    return true;
   }
 }
 
