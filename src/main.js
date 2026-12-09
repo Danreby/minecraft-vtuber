@@ -5,6 +5,7 @@ import { FaceTracker, PoseFilter } from './tracking.js';
 import { defaultSkin, skinFromFile, skinFromUsername, storeSkin, storedSkin, clearStoredSkin } from './skin.js';
 import { loadSettings, saveSettings, mergeImported, DEFAULTS } from './settings.js';
 import { buildGui } from './ui.js';
+import { buildHome } from './home.js';
 import { Mic, MouthGate, FaceMouthGate } from './audio.js';
 import { FaceEditor } from './editor.js';
 import { autoPatches } from './faces.js';
@@ -84,11 +85,14 @@ class App {
       if (this.overlays && now - (this._camSent || 0) > 40) { this._camSent = now; this.link.send({ type: 'camera', camera: this.stage.getCamera() }); }
     });
     this.gui = buildGui(this);
+    this.gui.domElement.id = 'advanced-panel';
+    this.home = buildHome(this);
+    this.showAdvanced(false);   // the home screen covers the basics; everything else is behind "Avançado"
     this.setupInput();
     this.setupBackgroundTicks();
     // Desktop app: it says when the window is minimised, in the tray or behind a game.
     window.desktop?.onRenderMode?.((m) => this.setRenderMode(m));
-    this.status('Ready. Open “Face tracking” and press Start webcam.', 'warn');
+    this.status('Pronto. Ligue a câmera na tela Início.', 'warn');
     if (preferLocal) this.pushState();
 
     // Load the tracking model in the background so the page appears immediately.
@@ -103,8 +107,8 @@ class App {
   onLink(m) {
     if (!this.overlay) {
       if (m.type === 'open') this.pushState(true);              // (re)connected: make sure the server is current
-      if (m.type === 'overlays') { this.overlays = m.count; this.obsStatus?.(); }
-      if (m.type === 'closed') { this.overlays = 0; this.obsStatus?.(); }
+      if (m.type === 'overlays') { this.overlays = m.count; this.obsStatus?.(); this.home?.refresh(); }
+      if (m.type === 'closed') { this.overlays = 0; this.obsStatus?.(); this.home?.refresh(); }
       return;
     }
     switch (m.type) {
@@ -203,9 +207,9 @@ class App {
     if (this.tracker.running) {
       const seen = !!this.tracker.raw;
       const armsTxt = this.settings.arms.enabled
-        ? ` · arms: ${[pose.arms.left.seen && 'L', pose.arms.right.seen && 'R'].filter(Boolean).join(' ') || 'out of view'}` : '';
-      const msg = seen ? `Tracking · ${this.tracker.fps.toFixed(0)} fps${armsTxt}`
-        : pose.lost ? 'Face lost: holding the last pose until it comes back' : 'No face found. Check lighting and look at the camera.';
+        ? ` · braços: ${[pose.arms.left.seen && 'E', pose.arms.right.seen && 'D'].filter(Boolean).join(' ') || 'fora da imagem'}` : '';
+      const msg = seen ? `Rastreando · ${this.tracker.fps.toFixed(0)} fps${armsTxt}`
+        : pose.lost ? 'Rosto perdido: segurando a última pose até ele voltar' : 'Nenhum rosto encontrado. Confira a luz e olhe para a câmera.';
       this.status(msg, seen ? 'ok' : 'warn', true);
       if (fresh && drawing) this.drawPreview(pose);
     }
@@ -381,6 +385,12 @@ class App {
     this.applyScene(); this.save(); this.refreshGui();
     this.toast('Background image removed');
   }
+  /** Show or hide the full settings panel (lil-gui). */
+  showAdvanced(visible) {
+    this.advancedVisible = visible;
+    if (visible) this.gui.show(); else this.gui.hide();
+    this.home?.refresh();
+  }
   refreshGui() { for (const c of this.gui?.controllersRecursive() ?? []) c.updateDisplay(); }
 
   /** Dropped/picked image: a skin if it has skin dimensions, otherwise a background. */
@@ -407,7 +417,7 @@ class App {
   async toggleCamera() { if (this.tracker.running) this.stopCamera(); else this.startCamera(); }
   async startCamera() {
     try {
-      this.status('Starting webcam…', 'warn');
+      this.status('Ligando a câmera…', 'warn');
       await this.trackerReady;
       const p = this.settings.perf;
       await this.tracker.start(this.settings.tracking.deviceId, { fps: p.cameraFps, res: p.cameraRes });
@@ -425,7 +435,7 @@ class App {
       return true;
     } catch (e) {
       console.error(e);
-      const msg = e.name === 'NotAllowedError' ? 'Webcam permission was denied. Allow camera access in the address bar.' : `Webcam error: ${e.message}`;
+      const msg = e.name === 'NotAllowedError' ? 'A permissão da câmera foi negada. Libere a câmera e o microfone nas permissões do site.' : `Erro na câmera: ${e.message}`;
       this.status(msg, 'err');
       return false;
     }
@@ -450,7 +460,7 @@ class App {
     this.settings.tracking.autoStart = false; this.save();
     this.camButton.name('▶ Start webcam');
     this.applyScene();
-    this.status('Webcam stopped', 'warn');
+    this.status('Câmera desligada', 'warn');
   }
   // ---------------------------------------------------------------- microphone
   toggleMic() { if (this.mic.running) this.stopMic(); else this.startMic(); }
@@ -523,7 +533,7 @@ class App {
       if (a.enabled) this.status(`Loading arm tracking (${a.quality})…`, 'warn');
       await this.tracker.setPose(a.enabled ? a.quality : null);
       if (!a.enabled) this.armFilter.reset();
-      if (a.enabled && !this.tracker.running) this.status('Ready. Open “Face tracking” and press Start webcam.', 'warn');
+      if (a.enabled && !this.tracker.running) this.status('Pronto. Ligue a câmera na tela Início.', 'warn');
     } catch (e) {
       console.error(e);
       this.toast(`Arm tracking failed to load: ${e.message}`, true);
@@ -542,8 +552,8 @@ class App {
     const deg = (r) => `${Math.round((r * 180) / Math.PI)}°`;
     const tag = $('preview-tag');
     const text = !lost
-      ? `● tracking  ·  turn ${deg(pose.headYaw)}  nod ${deg(pose.headPitch)}  tilt ${deg(pose.headRoll)}${pose.blinkL || pose.blinkR ? '  ·  blink' : ''}`
-      : pose.lost ? '◌ face lost: holding pose' : '◌ no face';
+      ? `● rastreando  ·  giro ${deg(pose.headYaw)}  aceno ${deg(pose.headPitch)}  inclinação ${deg(pose.headRoll)}${pose.blinkL || pose.blinkR ? '  ·  piscando' : ''}`
+      : pose.lost ? '◌ rosto perdido: segurando a pose' : '◌ sem rosto';
     if (tag.textContent !== text) tag.textContent = text;
     tag.classList.toggle('lost', lost);
   }

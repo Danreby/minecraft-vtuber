@@ -18,7 +18,8 @@ before(async () => {
   });
   control = await b.context.newPage();
   await control.goto(`${b.base}/?autostart`);
-  await control.waitForFunction(() => window.app?.tracker?.fps > 0, null, { timeout: 60000 });
+  // Wait past the worker's warm-up (its first frames are slow while shaders compile).
+  await control.waitForFunction(() => window.app?.tracker?.seq > 30 && window.app.tracker.fps > 5, null, { timeout: 90000 });
 });
 after(async () => { await b?.close(); });
 

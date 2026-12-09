@@ -1,0 +1,100 @@
+/* Tela Início: same palette as the lil-gui panel and the face editor (index.html). */
+#home {
+  --panel: #161922;
+  --field: #0f1117;
+  --widget: #2a2f3d;
+  --widget-hover: #343a4b;
+  --line: #3a4152;
+  --divider: #ffffff14;
+  --text: #e8e9ee;
+  --text-2: #b9bfcc;
+  --text-3: #8a91a2;
+  --teal: #7fd4c4;
+  --teal-deep: #1f5f56;
+  --amber: #f2c57c;
+  --ok: #3ddc84;
+  --err: #ff5d6c;
+  position: fixed; z-index: 6; left: 8px; top: 8px; bottom: 8px; width: 340px;
+  display: flex; flex-direction: column;
+  background: #161922ee; color: var(--text);
+  border-radius: 8px; box-shadow: 0 8px 30px #0008;
+  overflow: hidden;
+  font-size: 13px; line-height: 1.45;
+}
+/* Only the steps scroll; the footer (performance, Avançado) stays in view. */
+.home-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+#home ::selection { background: #7fd4c455; color: #fff; }
+
+.home-head { padding: 16px 16px 12px; }
+.home-head h1 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -0.01em; }
+.home-head p { margin: 3px 0 0; color: var(--text-3); font-size: 12px; }
+
+.home-step { padding: 14px 16px 16px; border-top: 1px solid var(--divider); display: grid; gap: 10px; }
+.home-step-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.home-step h2 { margin: 0; font-size: 14px; font-weight: 600; }
+
+/* Step state: a dot plus words, so it never relies on colour alone. */
+.home-state { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-3); white-space: nowrap; }
+.home-state::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #5b6275; flex: none; }
+.home-state[data-kind="ok"] { color: #8fe9b5; } .home-state[data-kind="ok"]::before { background: var(--ok); box-shadow: 0 0 0 3px #3ddc8422; }
+.home-state[data-kind="warn"] { color: var(--amber); } .home-state[data-kind="warn"]::before { background: var(--amber); }
+.home-state[data-kind="err"] { color: #ff9aa4; } .home-state[data-kind="err"]::before { background: var(--err); }
+
+.home-field { display: grid; gap: 5px; }
+.home-field label { font-size: 12px; color: var(--text-2); display: flex; justify-content: space-between; gap: 8px; }
+.home-hint { color: var(--text-3); font-size: 11px; }
+.home-inline { display: flex; gap: 6px; align-items: center; }
+.home-inline > input { flex: 1; min-width: 0; }
+.home-note { margin: 0; color: var(--text-3); font-size: 11.5px; }
+
+#home button, #home select, #home input[type="text"] {
+  font: inherit; font-size: 12.5px; color: var(--text);
+  height: 30px; border-radius: 6px; border: 1px solid var(--line);
+}
+#home button { background: var(--widget); padding: 0 11px; cursor: pointer; touch-action: manipulation; white-space: nowrap; transition: background-color .15s, border-color .15s; }
+#home button:hover:not(:disabled) { background: var(--widget-hover); }
+#home button.primary { background: var(--teal-deep); border-color: var(--teal); color: #e9fffa; }
+#home button.primary:hover:not(:disabled) { background: #26715f; }
+#home button:disabled { opacity: .45; cursor: not-allowed; }
+#home select, #home input[type="text"] { background: var(--field); padding: 0 8px; width: 100%; box-sizing: border-box; }
+#home input[type="text"]::placeholder { color: #6f768a; }
+#home input[readonly] { color: var(--amber); font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+#home input[type="range"] { width: 100%; margin: 2px 0 0; accent-color: var(--teal); }
+#home :focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+#home button.home-link {
+  height: auto; padding: 0; border: 0; background: none; justify-self: start;
+  color: var(--teal); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: #7fd4c466;
+}
+#home button.home-link:hover { background: none; text-decoration-color: var(--teal); }
+
+.home-skin { display: flex; gap: 12px; align-items: end; }
+.home-skin .home-field { flex: 1; min-width: 0; }
+#home-face { width: 52px; height: 52px; flex: none; image-rendering: pixelated; border-radius: 4px; background: var(--field); box-shadow: 0 0 0 1px var(--line); }
+
+.home-howto { margin: 0; padding-left: 18px; color: var(--text-2); font-size: 12px; display: grid; gap: 4px; }
+.home-howto b { color: var(--text); font-weight: 600; }
+
+.home-foot {
+  flex: none;
+  display: flex; align-items: end; gap: 8px; padding: 12px 16px 14px;
+  background: var(--panel); border-top: 1px solid var(--divider);
+}
+.home-foot .home-field { flex: 1; }
+#home-advanced[aria-pressed="true"] { background: var(--teal-deep); border-color: var(--teal); }
+
+/* The webcam preview and the mouth meter sit inside their steps. */
+#home #preview { position: relative; left: auto; bottom: auto; width: 100% !important; box-shadow: 0 0 0 1px var(--line); border-radius: 6px; }
+#home #mic { position: static; width: auto; background: var(--field); border-radius: 6px; }
+
+/* Keep the floating HUD clear of the panel. */
+body.has-home #status { left: 360px; max-width: max(200px, calc(100vw - 720px)); }
+body.has-home #face-editor { left: 360px; }
+body.hide-ui #home { display: none !important; }
+body.overlay-mode #home { display: none !important; }
+
+@media (max-width: 760px) {
+  #home { width: min(340px, calc(100vw - 16px)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #home button { transition: none; }
+}

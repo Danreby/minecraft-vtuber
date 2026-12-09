@@ -81,11 +81,12 @@ export const DEFAULTS = () => ({
   perf: {
     cameraFps: 30,           // requested webcam frame rate: 30 | 60
     cameraRes: '480p',       // 480p | 720p
-    bodyEvery: 1,            // run body (arm) tracking on every Nth video frame
+    bodyEvery: 2,            // run body (arm) tracking on every Nth video frame
     renderScale: 1,          // 0.25..1 of the screen's pixel density (capped at 2x)
     maxFps: 0,               // render frame cap, 0 = match the display
     shadowSize: 2048,        // shadow map resolution
     showFps: false,
+    tier: 'equilibrado',     // home screen preset: leve | equilibrado | qualidade (see PERF_TIERS in home.js)
     delegate: 'auto',        // tracking processor: auto (GPU, CPU if that fails) | GPU | CPU
   },
   animation: {
