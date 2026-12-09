@@ -86,6 +86,8 @@ class App {
     this.gui = buildGui(this);
     this.setupInput();
     this.setupBackgroundTicks();
+    // Desktop app: it says when the window is minimised, in the tray or behind a game.
+    window.desktop?.onRenderMode?.((m) => this.setRenderMode(m));
     this.status('Ready. Open “Face tracking” and press Start webcam.', 'warn');
     if (preferLocal) this.pushState();
 
@@ -152,8 +154,12 @@ class App {
   /** The OBS overlay URL, and copying it. */
   get overlayUrl() { return `${location.origin}/overlay`; }
   async copyOverlayUrl() {
-    try { await navigator.clipboard.writeText(this.overlayUrl); this.toast(`Copied ${this.overlayUrl}. In OBS add a Browser source and paste it`); }
-    catch { prompt('Copy this URL into an OBS Browser source:', this.overlayUrl); }
+    try {
+      if (window.desktop?.copyOverlayUrl) await window.desktop.copyOverlayUrl();
+      else await navigator.clipboard.writeText(this.overlayUrl);
+      this.toast(`Link copiado: ${this.overlayUrl}. No Streamlabs, adicione uma fonte Navegador e cole.`);
+    }
+    catch { prompt('Copie este link para uma fonte Navegador do Streamlabs/OBS:', this.overlayUrl); }
   }
 
   /**
