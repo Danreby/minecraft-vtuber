@@ -97,6 +97,7 @@ class App {
 
     // Load the tracking model in the background so the page appears immediately.
     this.tracker.delegatePref = this.settings.perf.delegate;
+    this.tracker.onWorkerLost = () => this.toast('O rastreamento travou e foi reiniciado no modo principal', true);
     this.trackerReady = this.tracker.init().then(() => this.applyArms()).catch((e) => { console.error(e); this.status(`Face tracking failed to load: ${e.message}`, 'err'); throw e; });
     // Turn the webcam/mic back on if they were on last time.
     if (this.settings.tracking.autoStart || new URLSearchParams(location.search).has('autostart')) this.startCamera();

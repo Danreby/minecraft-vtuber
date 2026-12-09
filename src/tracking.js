@@ -34,6 +34,8 @@ export class FaceTracker {
     this.dropped = 0;         // webcam frames skipped per second because the worker was busy
     this._frames = 0; this._drops = 0; this._fpsT = performance.now();
     this._busy = false; this._pending = false; this._busySince = 0; this._result = null; this._gen = 0;
+    this._strikes = 0;        // worker frames lost or failed in a row; 3 means the worker is gone
+    this.onWorkerLost = null; // called after falling back to the main thread mid-stream
     this._m = new THREE.Matrix4();
     this._e = new THREE.Euler();
     this._q = new THREE.Quaternion();
@@ -51,7 +53,7 @@ export class FaceTracker {
   get bodyOn() { return this.mode === 'worker' ? !!this.poseQuality : !!this.pose; }
 
   async init() {
-    const face = (await exists(LOCAL_MODEL)) ? LOCAL_MODEL : REMOTE_MODEL;
+    const face = (this._faceModel = (await exists(LOCAL_MODEL)) ? LOCAL_MODEL : REMOTE_MODEL);
     const q = new URLSearchParams(location.search);
     const noWorker = q.has('noworker');   // test hook: force the fallback
     this.delegatePref = q.get('delegate') || this.delegatePref || 'auto';
@@ -72,7 +74,7 @@ export class FaceTracker {
         if (data.type === 'ready') {
           clearTimeout(timer);
           this.worker = w; this.mode = 'worker'; this.delegate = data.delegate;
-          w.onerror = (e) => console.error('Tracking worker error', e);
+          w.onerror = (e) => { console.error('Tracking worker error', e); this.workerStrike(); };
           w.onmessage = ({ data: m }) => this.onWorker(m);
           resolve(true);
         } else if (data.type === 'error') { clearTimeout(timer); fail(data.message); }
@@ -208,7 +210,7 @@ export class FaceTracker {
       if (!this.worker || !this.stream) return false;
       const now = performance.now();
       // Watchdog: a frame lost in the worker (camera unplugged mid-frame, GPU hiccup) must not stall tracking.
-      if (this._busy && now - this._busySince > 1000) { this._busy = false; this._drops++; }
+      if (this._busy && now - this._busySince > 1000) { this._busy = false; this._drops++; this.workerStrike(); if (this.mode !== 'worker') return false; }
       if (v.readyState >= 2 && this.takeNewFrame()) {
         // Busy: remember that a newer frame is waiting (it's sent as soon as the worker is
         // free). A frame that was already waiting is superseded, i.e. dropped.
@@ -258,11 +260,29 @@ export class FaceTracker {
   onWorker(m) {
     if (m.type !== 'result') return;
     this._busy = false;
-    if (m.error) console.warn('Tracking worker:', m.error);
+    if (m.error) { console.warn('Tracking worker:', m.error); this.workerStrike(); if (this.mode !== 'worker') return; }
+    else this._strikes = 0;
     if (!this.stream) return;
     this._result = m;          // applied on the next poll(), on the main loop's schedule
     // Keep the worker busy: if a newer webcam frame came in meanwhile, send it right away.
     if (this._pending && this.video.readyState >= 2) { this._pending = false; this.sendFrame(performance.now()); }
+  }
+
+  /** A frame was lost or failed in the worker. After 3 in a row, give up on it and use the main thread. */
+  workerStrike() {
+    if (this.mode !== 'worker' || ++this._strikes < 3) return;
+    console.warn('Tracking worker stopped answering, switching to the main thread');
+    this.worker?.terminate();
+    this.worker = null;
+    this.mode = 'falling-back';   // poll() does nothing until the main-thread models load
+    this._gen++; this._busy = false; this._pending = false; this._result = null; this._strikes = 0;
+    this.raw = null;              // don't keep showing a stale face as "tracking"
+    const quality = this.poseQuality;
+    this.poseQuality = null;
+    this.initMain(this._faceModel)
+      .then(() => this.setPose(quality))
+      .then(() => this.onWorkerLost?.())
+      .catch((e) => console.error('Main-thread tracking failed too', e));
   }
 
   countFps(now, frame) {
