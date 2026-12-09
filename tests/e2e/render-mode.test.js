@@ -18,6 +18,12 @@ before(async () => {
   });
   control = await b.context.newPage();
   await control.goto(`${b.base}/?autostart`);
+  // Chrome's fake camera sometimes answers "device not found" on the first try: start it again.
+  await control.waitForFunction(() => window.app?.tracker, null, { timeout: 30000 });
+  for (let i = 0; i < 3 && !(await control.evaluate(() => app.tracker.running)); i++) {
+    await control.waitForTimeout(3000);
+    if (!(await control.evaluate(() => app.tracker.running))) await control.evaluate(() => app.startCamera()).catch(() => {});
+  }
   // Wait past the worker's warm-up (its first frames are slow while shaders compile).
   await control.waitForFunction(() => window.app?.tracker?.seq > 30 && window.app.tracker.fps > 5, null, { timeout: 90000 });
 });
