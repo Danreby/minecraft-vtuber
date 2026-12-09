@@ -112,10 +112,15 @@ function start({ port = DEFAULT_PORT, dataDir = path.join(ROOT, 'data'), host = 
       req.pipe(out);
       out.on('finish', () => {
         if (aborted) return;
-        fs.renameSync(tmp, BG_FILE);
-        fs.writeFileSync(BG_META, JSON.stringify({ type, size, updated: Date.now() }));
-        broadcast({ type: 'background' });
-        send(res, 204);
+        // Can fail on Windows (EPERM) while the old file is open: answer 500, never throw here.
+        fs.rename(tmp, BG_FILE, (err) => {
+          if (err) { fs.rm(tmp, () => {}); return send(res, 500, 'Could not save the background'); }
+          fs.writeFile(BG_META, JSON.stringify({ type, size, updated: Date.now() }), (err2) => {
+            if (err2) return send(res, 500, 'Could not save the background');
+            broadcast({ type: 'background' });
+            send(res, 204);
+          });
+        });
       });
       return;
     }

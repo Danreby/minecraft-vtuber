@@ -2,6 +2,7 @@
 // window, which keeps tracking at full speed when a fullscreen game covers it.
 // The OBS / Streamlabs overlay stays at http://localhost:8417/overlay.
 const { app, BrowserWindow, Tray, Menu, dialog, clipboard, session, shell, nativeImage } = require('electron');
+const { sameOrigin } = require('./urls.js');
 const path = require('path');
 const fs = require('fs');
 const { start } = require('../server.js');
@@ -47,7 +48,7 @@ async function main() {
   }
 
   // Camera, mic and clipboard only for our own page; everything else is refused.
-  const ours = (url) => { try { return new URL(url).origin === ORIGIN; } catch { return false; } };
+  const ours = (url) => sameOrigin(url, ORIGIN);
   const allowed = new Set(['media', 'clipboard-sanitized-write', 'clipboard-read']);
   session.defaultSession.setPermissionRequestHandler((wc, permission, cb, details) => cb(allowed.has(permission) && ours(details.requestingUrl || wc.getURL())));
   session.defaultSession.setPermissionCheckHandler((wc, permission, origin) => allowed.has(permission) && ours(origin));
@@ -81,7 +82,8 @@ function createWindow() {
     if (url.startsWith('https:')) shell.openExternal(url);
     return { action: 'deny' };
   });
-  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(ORIGIN)) e.preventDefault(); });
+  win.webContents.on('will-navigate', (e, url) => { if (!sameOrigin(url, ORIGIN)) e.preventDefault(); });
+  win.webContents.on('will-redirect', (e, url) => { if (!sameOrigin(url, ORIGIN)) e.preventDefault(); });
 
   // Tell the page how much to draw: nothing when nobody can see it, a little while a
   // game has focus. Tracking and the overlay keep going either way.

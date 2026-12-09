@@ -103,3 +103,26 @@ test('accepts a WebSocket from the app', async () => {
 test('start rejects with EADDRINUSE when the port is taken', async () => {
   await assert.rejects(start({ port, dataDir, quiet: true }), (e) => e.code === 'EADDRINUSE');
 });
+
+test('a background upload that cannot be saved answers 500 instead of crashing', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'mcvt-bg-'));
+  fs.mkdirSync(path.join(d, 'background.bin'));   // the rename onto it will fail
+  const s = await start({ port: 0, dataDir: d, quiet: true });
+  let uncaught = null;
+  const onUncaught = (e) => { uncaught = e; };
+  process.prependListener('uncaughtException', onUncaught);
+  try {
+    const status = await new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port: s.port, path: '/api/background', method: 'PUT',
+        headers: { Host: `localhost:${s.port}`, Origin: `http://localhost:${s.port}`, 'Content-Type': 'image/png' } }, (res) => { res.resume(); resolve(res.statusCode); });
+      req.on('error', reject);
+      req.end(Buffer.from([1, 2, 3]));
+    });
+    assert.strictEqual(uncaught, null);
+    assert.strictEqual(status, 500);
+  } finally {
+    process.removeListener('uncaughtException', onUncaught);
+    await s.close();
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+});
