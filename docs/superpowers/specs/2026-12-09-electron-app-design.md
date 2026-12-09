@@ -114,6 +114,13 @@ O dono escolheu a **A**.
 - **Manual:** o app abre e rastreia; com o Minecraft em tela cheia por cima, o FPS de rastreamento se mantém; o overlay no Streamlabs (ou no OBS) aparece transparente e segue o controle; as configurações antigas continuam lá depois de atualizar.
 - **Interface:** Playwright na página de controle (fluxo da tela Início: copiar a URL, Avançado abre o painel). Revisão com `web-design-guidelines`.
 
+## Decisão do dono: só no fork
+
+As mudanças ficam só em `Danreby/minecraft-vtuber`. Não há intenção de enviar para o upstream. Por isso:
+- A estrutura pode mudar livremente, sem precisar manter compatibilidade de merge com o `niam-n`.
+- A tela Início fica só em português e abre por padrão também no navegador (`npm start`).
+- O README ganha uma seção em português sobre o app e o Streamlabs.
+
 ## Decisões tomadas na revisão (escolhas do Claude)
 
 - **Migração de dados:** a pasta `data/` não existe neste clone, ou seja, o app nunca foi usado aqui e não há nada para migrar. O app instalado usa `userData`, e o `npm start` continua usando `data/` do repositório. Para levar configurações de um lado para o outro, existe o Exportar/Importar JSON. "Não perder configurações" vale para as atualizações do app.
