@@ -87,7 +87,7 @@ O dono escolheu a **A**.
 - **Braços:** One Euro aplicado aos pontos de mundo usados (ombro, cotovelo, pulso, indicador e mindinho, dos dois lados) antes do `ArmFilter`. O eixo z ganha um `minCutoff` menor, ou seja, mais suavização. O `slerp` final fica mais leve.
 - **Piscada:** histerese, em que o olho fecha acima de `limiar` e só abre abaixo de `limiar − 0,12`. O **Calibrar** passa a registrar também o valor de piscada de olho aberto de cada olho, e o limiar efetivo vira `base + (1 − base) × sensibilidade`. Isso corrige quem tem o olho mais fechado naturalmente. Também há compensação para olhar para baixo: quando o pitch está abaixo do neutro, o limiar sobe proporcionalmente, porque olhar para baixo infla o `eyeBlink`.
 - **Boca:** histerese parecida no `jawOpen` do `FaceMouthGate`.
-- Configurações: dois controles simples substituem os parâmetros técnicos na tela Início, **Estabilidade** (mapeada para `minCutoff`) e **Resposta** (mapeada para `beta`), para a cabeça e para os braços. Os campos antigos `tracking.smoothing` e `arms.smoothing` continuam existindo e passam a controlar só a interpolação por frame. A migração das configurações salvas é feita pelo `merge` atual, porque os campos novos entram com valores padrão.
+- Configurações: dois controles simples substituem os parâmetros técnicos na tela Início, **Estabilidade** (mapeada para `minCutoff`) e **Resposta** (mapeada para `beta`), para a cabeça. Os equivalentes dos braços ficam no painel Avançado. Os campos antigos `tracking.smoothing` e `arms.smoothing` continuam existindo e passam a controlar só a interpolação por frame. A migração das configurações salvas é feita pelo `merge` atual, porque os campos novos entram com valores padrão.
 
 ### 4. Tela Início (interface simples)
 
