@@ -2,6 +2,66 @@
 
 Webcam face and arm tracking that drives a 3D voxel model built from any Minecraft skin.
 
+## Em português: app para Windows e Streamlabs
+
+Esta versão (fork `Danreby/minecraft-vtuber`) roda como um app de Windows. O rastreamento do rosto e dos braços fica numa thread separada, então o modelo não engasga quando o MediaPipe trabalha, e a janela continua rastreando com o Minecraft em tela cheia por cima.
+
+### Instalar
+
+1. Instale o [Node.js](https://nodejs.org/) 18 ou mais novo.
+2. Na pasta do projeto, gere o instalador:
+   ```powershell
+   npm install
+   npm run dist
+   ```
+   O comando baixa os modelos de rastreamento e cria `dist\Minecraft VTuber Setup 1.0.0.exe`. O app instalado funciona sem internet.
+3. Rode o instalador e abra o **Minecraft VTuber** pelo menu Iniciar.
+
+Para testar sem instalar, use `npm run app`. A versão de navegador continua funcionando com `npm start` e http://localhost:8417.
+
+### Primeiro uso
+
+A tela Início, à esquerda, tem quatro passos:
+
+1. **Skin:** digite seu nome no Minecraft e clique em Carregar, ou envie um PNG.
+2. **Câmera:** clique em Ligar câmera, olhe reto para ela e clique em Calibrar. A calibração também aprende como seus olhos ficam abertos, o que evita piscadas falsas. Se o modelo tremer parado, suba a Estabilidade. Se ele demorar a acompanhar, suba a Resposta.
+3. **Microfone (opcional):** ligue para a boca abrir quando você fala. Se ela não abrir, suba a Sensibilidade.
+4. **Streamlabs:** copie o link do overlay.
+
+No rodapé, **Desempenho** escolhe entre Leve, Equilibrado e Qualidade. Se o jogo ficar pesado, use Leve. **Avançado** abre o painel completo, com iluminação, nametag, editor de rostos e o resto. A tecla H esconde tudo.
+
+### Adicionar ao Streamlabs Desktop
+
+1. Em Fontes, clique em **+** e escolha **Navegador**.
+2. Cole o link `http://localhost:8417/overlay` e use 1920 × 1080.
+3. Deixe desmarcado **Desligar a fonte quando não estiver visível**.
+
+Quando der certo, o passo Streamlabs da tela Início mostra "Streamlabs conectado". O fundo do overlay é transparente.
+
+Deixe o app aberto durante a live. Minimizado ou na bandeja (o ícone perto do relógio), ele para de desenhar o 3D para poupar a placa de vídeo, mas continua rastreando e mandando a pose para o Streamlabs.
+
+### Onde ficam seus dados
+
+As configurações, a skin, os rostos pintados e o fundo ficam em `%APPDATA%\Minecraft VTuber\data`. Desinstalar ou atualizar o app não apaga essa pasta. Para levar suas configurações para outro PC, use Avançado → Save / load settings.
+
+### Problemas comuns
+
+- **"A porta 8417 já está em uso":** outra cópia está aberta. Feche o app pela bandeja (Sair) ou feche o terminal do `npm start`.
+- **O rastreamento está lento num notebook:** em Avançado → Performance → Tracking processor, teste **CPU**. Em placas de vídeo integradas, a CPU costuma rastrear mais rápido que a GPU, que já está ocupada com o jogo.
+- **Piscadas falsas ao olhar para baixo:** calibre de novo olhando reto para a câmera.
+
+### Checklist para testar com o seu rosto
+
+Estas coisas só dão para conferir com um rosto e um jogo de verdade:
+
+- [ ] O modelo fica firme parado e acompanha quando você vira a cabeça rápido.
+- [ ] Olhar para baixo (para o teclado) não fecha os olhos do modelo.
+- [ ] Com o Minecraft em tela cheia, o overlay no Streamlabs continua se mexendo.
+- [ ] Com o app minimizado, o uso da placa de vídeo cai (Gerenciador de Tarefas → Desempenho → GPU).
+
+---
+
+
 ## Images
 <img width="92" height="80" alt="image" src="https://github.com/user-attachments/assets/fd60c484-dc3f-41b7-8514-1bd04814c425" />
 <img width="120" height="80" alt="image" src="https://github.com/user-attachments/assets/eafa9cbd-6fe8-44a0-8ac4-7f2d9d412561" />
