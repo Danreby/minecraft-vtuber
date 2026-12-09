@@ -14,5 +14,8 @@
     "three": "^0.187.0",
     "ws": "^8.23.1"
   },
-  "private": true
+  "private": true,
+  "devDependencies": {
+    "playwright": "^1.65.2"
+  }
 }

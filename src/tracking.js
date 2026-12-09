@@ -1,6 +1,8 @@
 // Webcam + MediaPipe Face Landmarker -> raw head pose & expression values.
 import { FaceLandmarker, PoseLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
 import * as THREE from 'three';
+import { OneEuro, stabilityToMinCutoff, responseToBeta } from './filters.js';
+import { BlinkDetector } from './blink.js';
 
 const WASM = '/node_modules/@mediapipe/tasks-vision/wasm';
 const LOCAL_MODEL = '/models/face_landmarker.task';
@@ -191,6 +193,10 @@ export class PoseFilter {
     this.held = null;       // last good target pose, kept while the face is lost
     this.lostSince = 0;
     this.lastRaw = null; this.lastRawT = 0; this.suspect = 0; this.rejected = false; this.lastSeq = -1;
+    // One Euro on each new measurement (not on every render frame): steady at rest, quick when moving.
+    this.euro = { yaw: new OneEuro(), pitch: new OneEuro(), roll: new OneEuro(), x: new OneEuro() };
+    this.measured = null;   // latest filtered measurement
+    this.blink = { L: new BlinkDetector(), R: new BlinkDetector(), both: new BlinkDetector() };
   }
 
   update(raw, settings, dt, now, seq = 0) {
@@ -206,9 +212,19 @@ export class PoseFilter {
       const jump = prev && now - this.lastRawT < 400 &&
         Math.max(Math.abs(raw.yaw - prev.yaw), Math.abs(raw.pitch - prev.pitch), Math.abs(raw.roll - prev.roll)) > 0.6;
       if (jump && this.suspect < 3) { this.suspect++; this.rejected = true; }
-      else { this.suspect = 0; this.rejected = false; this.lastRaw = raw; this.lastRawT = now; }
+      else {
+        this.suspect = 0; this.rejected = false; this.lastRaw = raw; this.lastRawT = now;
+        const params = { minCutoff: stabilityToMinCutoff(tr.stability), beta: responseToBeta(tr.response) };
+        const t = now / 1000, e = this.euro;
+        for (const f of Object.values(e)) f.set(params);
+        this.measured = {
+          ...raw,
+          yaw: e.yaw.filter(raw.yaw, t), pitch: e.pitch.filter(raw.pitch, t),
+          roll: e.roll.filter(raw.roll, t), x: e.x.filter(raw.x, t),
+        };
+      }
     }
-    const good = raw && !this.rejected ? raw : null;
+    const good = raw && !this.rejected ? this.measured : null;
 
     let target, returning = false;
     if (good) {
@@ -223,10 +239,14 @@ export class PoseFilter {
       this.held = target;
       this.lostSince = 0;
       p.lost = false;
-      // Blinks: snap, no smoothing. Mirror swaps which avatar eye responds.
-      const th = tr.blinkThreshold;
-      let L = good.blinkL > th, R = good.blinkR > th;
-      if (!tr.winks) L = R = (good.blinkL + good.blinkR) / 2 > th;
+      // Blinks: snap, no smoothing, with hysteresis and the calibrated open-eye base.
+      // Positive raw pitch is looking down, which inflates the blink score (see blink.js).
+      // Mirror swaps which avatar eye responds.
+      const base = tr.blinkBase || { L: 0, R: 0 };
+      const opts = (b) => ({ threshold: tr.blinkThreshold, base: b, pitchDelta: -(raw.pitch - n.pitch) });
+      let L, R;
+      if (tr.winks) { L = this.blink.L.update(raw.blinkL, opts(base.L)); R = this.blink.R.update(raw.blinkR, opts(base.R)); }
+      else L = R = this.blink.both.update((raw.blinkL + raw.blinkR) / 2, opts((base.L + base.R) / 2));
       if (tr.mirror) [L, R] = [R, L];
       p.blinkL = L; p.blinkR = R;
     } else {
@@ -234,6 +254,7 @@ export class PoseFilter {
       if (!this.lostSince) this.lostSince = now;
       p.lost = !!this.held;
       p.blinkL = p.blinkR = false;
+      for (const d of Object.values(this.blink)) d.reset();
       const ret = tr.returnAfter;
       if (this.held && (ret <= 0 || now - this.lostSince < ret * 1000)) target = this.held;
       else { target = { headYaw: 0, headPitch: 0, headRoll: 0, lean: 0 }; returning = !!this.held; }

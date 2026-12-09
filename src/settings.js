@@ -42,12 +42,15 @@ export const DEFAULTS = () => ({
   },
   tracking: {
     mirror: true,
-    smoothing: 0.6,
+    smoothing: 0.6,          // per-frame easing on top of the filter below
+    stability: 0.6,          // 0..1 how steady the head is at rest (One Euro minCutoff)
+    response: 0.5,           // 0..1 how quickly it follows fast moves (One Euro beta)
     headSensitivity: 1.0,
     pitchInvert: false,
     bodyFollow: 0.3,
     lean: 1.0,
-    blinkThreshold: 0.45,
+    blinkThreshold: 0.45,    // relative to your calibrated open-eye score (see blink.js)
+    blinkBase: { L: 0, R: 0 }, // open-eye blink scores recorded by Calibrate
     winks: false,
     showPreview: true,
     overlay: 'contours',     // mesh | contours | points | off
@@ -68,6 +71,8 @@ export const DEFAULTS = () => ({
     twistAmount: 1.0,
     twistOffset: 0,          // degrees, fine-tunes which way the palm (inner arm face) points
     smoothing: 0.55,
+    stability: 0.7,          // One Euro on the arm landmarks, like tracking.stability
+    response: 0.3,
     minVisibility: 0.6,      // below this an arm counts as out of view -> idle pose
   },
   obs: {

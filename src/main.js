@@ -512,10 +512,13 @@ class App {
 
   calibrate() {
     const r = this.tracker.raw;
-    if (!r) return this.toast('Start the webcam and face the camera first', true);
+    if (!r) { this.toast('Nenhum rosto encontrado. Olhe para a câmera e tente de novo.', true); return false; }
     this.settings.tracking.neutral = { yaw: r.yaw, pitch: r.pitch, roll: r.roll, x: r.x, y: r.y };
+    // Your eyes' resting (open) blink score, so the blink threshold fits your face.
+    this.settings.tracking.blinkBase = { L: Math.min(0.6, r.blinkL), R: Math.min(0.6, r.blinkR) };
     this.save();
-    this.toast('Calibrated: this is now your neutral pose');
+    this.toast('Calibrado: esta é a sua posição neutra');
+    return true;
   }
 
   // ---------------------------------------------------------------- settings files
