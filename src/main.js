@@ -157,32 +157,39 @@ class App {
   }
 
   /**
+   * What the control window draws: 'full' (display rate), 'slow' (about 10 fps, e.g. a game
+   * has focus) or 'off' (hidden, minimised, in the tray). Tracking and streaming to the
+   * overlay never stop; the overlay in OBS/Streamlabs is what goes on stream.
+   */
+  get renderMode() { return document.hidden ? 'off' : (this._renderMode || 'full'); }
+  setRenderMode(mode) {
+    this._renderMode = mode;
+    this.updateTicker?.();
+  }
+
+  /**
    * Browsers stop animation frames when the window is minimised or covered (e.g. by OBS).
-   * A worker timer keeps tracking and sending poses to OBS while the page is hidden.
+   * A worker timer keeps tracking and sending poses to OBS while nothing is being drawn.
    */
   setupBackgroundTicks() {
     const src = 'let t=null;onmessage=(e)=>{clearInterval(t);if(e.data>0)t=setInterval(()=>postMessage(0),e.data);};';
     this.ticker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
-    this.ticker.onmessage = () => { if (document.hidden) this.frame(); };
-    const update = () => this.ticker.postMessage(document.hidden ? 1000 / 30 : 0);
-    document.addEventListener('visibilitychange', update);
-    update();
+    this.ticker.onmessage = () => {
+      if (this.renderMode !== 'off') return;
+      this.trackTick(performance.now());
+      this.renderFps = 0;
+    };
+    this.updateTicker = () => this.ticker.postMessage(this.renderMode === 'off' ? 1000 / 30 : 0);
+    document.addEventListener('visibilitychange', this.updateTicker);
+    this.updateTicker();
   }
 
-  frame() {
-    const now = performance.now();
-    if (this.overlay) return this.overlayFrame(now);
-    const hidden = document.hidden;
-    // Tracking runs every display frame, so no webcam frames are missed even when rendering is capped.
+  /** Tracking, filtering, mouth and streaming to overlays. Returns the pose to draw. */
+  trackTick(now) {
+    const drawing = this.renderMode !== 'off';
+    const dt = Math.min(0.1, (now - (this.lastTrack ?? now)) / 1000);
+    this.lastTrack = now;
     if (this.tracker.running && this.tracker.poll()) this.freshTrack = true;
-    const cap = this.settings.perf.maxFps;
-    if (cap) {
-      const interval = 1000 / cap, elapsed = now - this.lastRender;
-      if (elapsed < interval - 0.5) return;
-      this.lastRender = now - (elapsed % interval);   // keeps an even cadence on 120/144 Hz screens
-    }
-    const dt = Math.min(0.1, (now - this.last) / 1000);
-    this.last = now;
     const fresh = this.freshTrack;
     this.freshTrack = false;
     let pose = this.filter.update(this.tracker.running ? this.tracker.raw : null, this.settings, dt, now, this.tracker.seq);
@@ -194,14 +201,29 @@ class App {
       const msg = seen ? `Tracking · ${this.tracker.fps.toFixed(0)} fps${armsTxt}`
         : pose.lost ? 'Face lost: holding the last pose until it comes back' : 'No face found. Check lighting and look at the camera.';
       this.status(msg, seen ? 'ok' : 'warn', true);
-      if (fresh && !hidden) this.drawPreview(pose);
+      if (fresh && drawing) this.drawPreview(pose);
     }
     this.updateMouth(pose, now, dt);
     const forced = this.editor.previewState();
     if (forced) pose = { ...pose, blinkR: forced.eyeR, blinkL: forced.eyeL, mouthLevel: forced.mouth, talk: 0 };
     // Stream the pose to OBS overlays (at most ~60 times a second).
     if (this.overlays && now - this.lastPoseSent > 15) { this.lastPoseSent = now; this.link.send(packPose(pose)); }
-    if (hidden) return;   // nobody can see this window: skip drawing, keep tracking
+    return (this.pose = pose);
+  }
+
+  frame() {
+    const now = performance.now();
+    if (this.overlay) return this.overlayFrame(now);
+    const mode = this.renderMode;
+    if (mode === 'off') return;   // the ticker tracks; nobody can see this window
+    // Tracking runs every display frame, so no webcam frames are missed even when drawing is capped.
+    const pose = this.trackTick(now);
+    const cap = mode === 'slow' ? Math.min(this.settings.perf.maxFps || 10, 10) : this.settings.perf.maxFps;
+    if (cap) {
+      const interval = 1000 / cap, elapsed = now - this.lastRender;
+      if (elapsed < interval - 0.5) return;
+      this.lastRender = now - (elapsed % interval);   // keeps an even cadence on 120/144 Hz screens
+    }
     this.avatar.update(pose, this.settings);
     this.avatar.updateNametag(this.stage.camera, this.settings);
     this.stage.render();

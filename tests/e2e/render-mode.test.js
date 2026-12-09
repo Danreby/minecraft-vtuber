@@ -1,0 +1,50 @@
+// With drawing switched off (window hidden / in the tray), the control page keeps
+// tracking and keeps feeding the overlay. Run with: npm run test:e2e
+const { test, before, after } = require('node:test');
+const assert = require('node:assert');
+const { launch } = require('../helpers/browser.js');
+
+let b, control, overlay;
+
+before(async () => {
+  b = await launch();
+  overlay = await b.context.newPage();
+  await overlay.goto(`${b.base}/overlay`);
+  await overlay.evaluate(() => {
+    window.__poses = 0;
+    const orig = app.onLink.bind(app);
+    app.onLink = (m) => { if (m.type === 'pose') window.__poses++; orig(m); };
+    app.link.onMessage = (m) => app.onLink(m);
+  });
+  control = await b.context.newPage();
+  await control.goto(`${b.base}/?autostart`);
+  await control.waitForFunction(() => window.app?.tracker?.fps > 0, null, { timeout: 60000 });
+});
+after(async () => { await b?.close(); });
+
+test('render mode off stops drawing but keeps tracking and streaming', async () => {
+  await control.evaluate(() => app.setRenderMode('off'));
+  await control.waitForTimeout(2500);
+  const s = await control.evaluate(() => ({ renderFps: app.renderFps, trackFps: app.tracker.fps, mode: app.renderMode }));
+  assert.strictEqual(s.mode, 'off');
+  assert.strictEqual(s.renderFps, 0);
+  assert.ok(s.trackFps > 0, `tracking ${s.trackFps}`);
+  const n0 = await overlay.evaluate(() => window.__poses);
+  await control.waitForTimeout(1500);
+  const n1 = await overlay.evaluate(() => window.__poses);
+  assert.ok(n1 - n0 >= 10, `overlay got ${n1 - n0} poses in 1.5 s`);
+});
+
+test('render mode slow caps drawing at about 10 fps', async () => {
+  await control.evaluate(() => app.setRenderMode('slow'));
+  await control.waitForTimeout(2500);
+  const fps = await control.evaluate(() => app.renderFps);
+  assert.ok(fps > 3 && fps <= 12, `render ${fps}`);
+});
+
+test('render mode full draws at display rate again', async () => {
+  await control.evaluate(() => app.setRenderMode('full'));
+  await control.waitForTimeout(2500);
+  const fps = await control.evaluate(() => app.renderFps);
+  assert.ok(fps > 20, `render ${fps}`);
+});
