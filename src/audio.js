@@ -83,7 +83,10 @@ export class FaceMouthGate {
 
   update(jaw, a, now, dt) {
     this.jaw += (jaw - this.jaw) * Math.min(1, dt * 25);
-    applyHold(this, this.jaw >= a.faceLoud ? 2 : this.jaw >= a.faceQuiet ? 1 : 0, a.holdMs, now);
+    // Hysteresis: a level only drops once the jaw is 0.04 below that level's threshold.
+    const loudTh = a.faceLoud - (this.level >= 2 ? 0.04 : 0);
+    const quietTh = a.faceQuiet - (this.level >= 1 ? 0.04 : 0);
+    applyHold(this, this.jaw >= loudTh ? 2 : this.jaw >= quietTh ? 1 : 0, a.holdMs, now);
     const t = Math.max(0, Math.min(1, (this.jaw - a.faceQuiet) / Math.max(0.05, a.faceLoud - a.faceQuiet)));
     this.talk += (t - this.talk) * Math.min(1, dt * 15);
     return this.level;

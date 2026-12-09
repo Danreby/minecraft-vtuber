@@ -5,6 +5,7 @@ import { FaceTracker, PoseFilter } from './tracking.js';
 import { defaultSkin, skinFromFile, skinFromUsername, storeSkin, storedSkin, clearStoredSkin } from './skin.js';
 import { loadSettings, saveSettings, mergeImported, DEFAULTS } from './settings.js';
 import { buildGui } from './ui.js';
+import { buildHome } from './home.js';
 import { Mic, MouthGate, FaceMouthGate } from './audio.js';
 import { FaceEditor } from './editor.js';
 import { autoPatches } from './faces.js';
@@ -17,6 +18,9 @@ import { prepareSkin, loadImage } from './skin.js';
 const $ = (id) => document.getElementById(id);
 // /overlay = the OBS Browser Source: no UI, no webcam, just the model driven by the control page.
 const OVERLAY = location.pathname.startsWith('/overlay') || new URLSearchParams(location.search).has('overlay');
+// ?perfprobe records how long each frame() takes into window.__perf (last 600), for performance checks.
+const PERF_PROBE = new URLSearchParams(location.search).has('perfprobe');
+if (PERF_PROBE) window.__perf = [];
 
 class App {
   async init() {
@@ -67,7 +71,12 @@ class App {
     this.last = this.lastRender = this.lastPoseSent = performance.now();
     this.renderCount = 0; this.renderFps = 0; this.fpsT = this.last;
     this.applyPerf();
-    this.stage.renderer.setAnimationLoop(() => this.frame());
+    this.stage.renderer.setAnimationLoop(PERF_PROBE ? () => {
+      const t0 = performance.now();
+      this.frame();
+      window.__perf.push(performance.now() - t0);
+      if (window.__perf.length > 600) window.__perf.shift();
+    } : () => this.frame());
     if (OVERLAY) return;   // the overlay only draws what the control page sends
 
     this.stage.controls.addEventListener('end', () => { this.settings.scene.camera = this.stage.getCamera(); this.save(); });
@@ -76,12 +85,19 @@ class App {
       if (this.overlays && now - (this._camSent || 0) > 40) { this._camSent = now; this.link.send({ type: 'camera', camera: this.stage.getCamera() }); }
     });
     this.gui = buildGui(this);
+    this.gui.domElement.id = 'advanced-panel';
+    this.home = buildHome(this);
+    this.showAdvanced(false);   // the home screen covers the basics; everything else is behind "Avançado"
     this.setupInput();
     this.setupBackgroundTicks();
-    this.status('Ready. Open “Face tracking” and press Start webcam.', 'warn');
+    // Desktop app: it says when the window is minimised, in the tray or behind a game.
+    window.desktop?.onRenderMode?.((m) => this.setRenderMode(m));
+    this.status('Pronto. Ligue a câmera na tela Início.', 'warn');
     if (preferLocal) this.pushState();
 
     // Load the tracking model in the background so the page appears immediately.
+    this.tracker.delegatePref = this.settings.perf.delegate;
+    this.tracker.onWorkerLost = () => this.toast('O rastreamento travou e foi reiniciado no modo principal', true);
     this.trackerReady = this.tracker.init().then(() => this.applyArms()).catch((e) => { console.error(e); this.status(`Face tracking failed to load: ${e.message}`, 'err'); throw e; });
     // Turn the webcam/mic back on if they were on last time.
     if (this.settings.tracking.autoStart || new URLSearchParams(location.search).has('autostart')) this.startCamera();
@@ -92,8 +108,8 @@ class App {
   onLink(m) {
     if (!this.overlay) {
       if (m.type === 'open') this.pushState(true);              // (re)connected: make sure the server is current
-      if (m.type === 'overlays') { this.overlays = m.count; this.obsStatus?.(); }
-      if (m.type === 'closed') { this.overlays = 0; this.obsStatus?.(); }
+      if (m.type === 'overlays') { this.overlays = m.count; this.obsStatus?.(); this.home?.refresh(); }
+      if (m.type === 'closed') { this.overlays = 0; this.obsStatus?.(); this.home?.refresh(); }
       return;
     }
     switch (m.type) {
@@ -143,37 +159,48 @@ class App {
   /** The OBS overlay URL, and copying it. */
   get overlayUrl() { return `${location.origin}/overlay`; }
   async copyOverlayUrl() {
-    try { await navigator.clipboard.writeText(this.overlayUrl); this.toast(`Copied ${this.overlayUrl}. In OBS add a Browser source and paste it`); }
-    catch { prompt('Copy this URL into an OBS Browser source:', this.overlayUrl); }
+    try {
+      if (window.desktop?.copyOverlayUrl) await window.desktop.copyOverlayUrl();
+      else await navigator.clipboard.writeText(this.overlayUrl);
+      this.toast(`Link copiado: ${this.overlayUrl}. No Streamlabs, adicione uma fonte Navegador e cole.`);
+    }
+    catch { prompt('Copie este link para uma fonte Navegador do Streamlabs/OBS:', this.overlayUrl); }
+  }
+
+  /**
+   * What the control window draws: 'full' (display rate), 'slow' (about 10 fps, e.g. a game
+   * has focus) or 'off' (hidden, minimised, in the tray). Tracking and streaming to the
+   * overlay never stop; the overlay in OBS/Streamlabs is what goes on stream.
+   */
+  get renderMode() { return document.hidden ? 'off' : (this._renderMode || 'full'); }
+  setRenderMode(mode) {
+    this._renderMode = mode;
+    this.updateTicker?.();
   }
 
   /**
    * Browsers stop animation frames when the window is minimised or covered (e.g. by OBS).
-   * A worker timer keeps tracking and sending poses to OBS while the page is hidden.
+   * A worker timer keeps tracking and sending poses to OBS while nothing is being drawn.
    */
   setupBackgroundTicks() {
     const src = 'let t=null;onmessage=(e)=>{clearInterval(t);if(e.data>0)t=setInterval(()=>postMessage(0),e.data);};';
     this.ticker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
-    this.ticker.onmessage = () => { if (document.hidden) this.frame(); };
-    const update = () => this.ticker.postMessage(document.hidden ? 1000 / 30 : 0);
-    document.addEventListener('visibilitychange', update);
-    update();
+    this.ticker.onmessage = () => {
+      if (this.renderMode !== 'off') return;
+      this.trackTick(performance.now());
+      this.renderFps = 0;
+    };
+    this.updateTicker = () => this.ticker.postMessage(this.renderMode === 'off' ? 1000 / 30 : 0);
+    document.addEventListener('visibilitychange', this.updateTicker);
+    this.updateTicker();
   }
 
-  frame() {
-    const now = performance.now();
-    if (this.overlay) return this.overlayFrame(now);
-    const hidden = document.hidden;
-    // Tracking runs every display frame, so no webcam frames are missed even when rendering is capped.
+  /** Tracking, filtering, mouth and streaming to overlays. Returns the pose to draw. */
+  trackTick(now) {
+    const drawing = this.renderMode !== 'off';
+    const dt = Math.min(0.1, (now - (this.lastTrack ?? now)) / 1000);
+    this.lastTrack = now;
     if (this.tracker.running && this.tracker.poll()) this.freshTrack = true;
-    const cap = this.settings.perf.maxFps;
-    if (cap) {
-      const interval = 1000 / cap, elapsed = now - this.lastRender;
-      if (elapsed < interval - 0.5) return;
-      this.lastRender = now - (elapsed % interval);   // keeps an even cadence on 120/144 Hz screens
-    }
-    const dt = Math.min(0.1, (now - this.last) / 1000);
-    this.last = now;
     const fresh = this.freshTrack;
     this.freshTrack = false;
     let pose = this.filter.update(this.tracker.running ? this.tracker.raw : null, this.settings, dt, now, this.tracker.seq);
@@ -181,18 +208,33 @@ class App {
     if (this.tracker.running) {
       const seen = !!this.tracker.raw;
       const armsTxt = this.settings.arms.enabled
-        ? ` · arms: ${[pose.arms.left.seen && 'L', pose.arms.right.seen && 'R'].filter(Boolean).join(' ') || 'out of view'}` : '';
-      const msg = seen ? `Tracking · ${this.tracker.fps.toFixed(0)} fps${armsTxt}`
-        : pose.lost ? 'Face lost: holding the last pose until it comes back' : 'No face found. Check lighting and look at the camera.';
+        ? ` · braços: ${[pose.arms.left.seen && 'E', pose.arms.right.seen && 'D'].filter(Boolean).join(' ') || 'fora da imagem'}` : '';
+      const msg = seen ? `Rastreando · ${this.tracker.fps.toFixed(0)} fps${armsTxt}`
+        : pose.lost ? 'Rosto perdido: segurando a última pose até ele voltar' : 'Nenhum rosto encontrado. Confira a luz e olhe para a câmera.';
       this.status(msg, seen ? 'ok' : 'warn', true);
-      if (fresh && !hidden) this.drawPreview(pose);
+      if (fresh && drawing) this.drawPreview(pose);
     }
     this.updateMouth(pose, now, dt);
     const forced = this.editor.previewState();
     if (forced) pose = { ...pose, blinkR: forced.eyeR, blinkL: forced.eyeL, mouthLevel: forced.mouth, talk: 0 };
     // Stream the pose to OBS overlays (at most ~60 times a second).
     if (this.overlays && now - this.lastPoseSent > 15) { this.lastPoseSent = now; this.link.send(packPose(pose)); }
-    if (hidden) return;   // nobody can see this window: skip drawing, keep tracking
+    return (this.pose = pose);
+  }
+
+  frame() {
+    const now = performance.now();
+    if (this.overlay) return this.overlayFrame(now);
+    const mode = this.renderMode;
+    if (mode === 'off') return;   // the ticker tracks; nobody can see this window
+    // Tracking runs every display frame, so no webcam frames are missed even when drawing is capped.
+    const pose = this.trackTick(now);
+    const cap = mode === 'slow' ? Math.min(this.settings.perf.maxFps || 10, 10) : this.settings.perf.maxFps;
+    if (cap) {
+      const interval = 1000 / cap, elapsed = now - this.lastRender;
+      if (elapsed < interval - 0.5) return;
+      this.lastRender = now - (elapsed % interval);   // keeps an even cadence on 120/144 Hz screens
+    }
     this.avatar.update(pose, this.settings);
     this.avatar.updateNametag(this.stage.camera, this.settings);
     this.stage.render();
@@ -235,7 +277,8 @@ class App {
     if (t.running) {
       parts.push(`Tracking <b>${t.fps.toFixed(0)}</b> fps`);
       if (cam) parts.push(`Webcam ${cam.width}×${cam.height} @ ${Math.round(cam.fps)}`);
-      parts.push(`Face ${t.faceMs.toFixed(1)} ms` + (t.pose ? ` · Body ${t.poseMs.toFixed(1)} ms` : ''));
+      parts.push(`Face ${t.faceMs.toFixed(1)} ms` + (t.bodyOn ? ` · Body ${t.poseMs.toFixed(1)} ms` : ''));
+      parts.push(`Modo ${t.mode === 'worker' ? 'worker' : 'principal'} · Descartados ${t.dropped.toFixed(0)}/s`);
     }
     el.innerHTML = parts.join('<span class="sep">|</span>');
   }
@@ -343,6 +386,12 @@ class App {
     this.applyScene(); this.save(); this.refreshGui();
     this.toast('Background image removed');
   }
+  /** Show or hide the full settings panel (lil-gui). */
+  showAdvanced(visible) {
+    this.advancedVisible = visible;
+    if (visible) this.gui.show(); else this.gui.hide();
+    this.home?.refresh();
+  }
   refreshGui() { for (const c of this.gui?.controllersRecursive() ?? []) c.updateDisplay(); }
 
   /** Dropped/picked image: a skin if it has skin dimensions, otherwise a background. */
@@ -369,7 +418,7 @@ class App {
   async toggleCamera() { if (this.tracker.running) this.stopCamera(); else this.startCamera(); }
   async startCamera() {
     try {
-      this.status('Starting webcam…', 'warn');
+      this.status('Ligando a câmera…', 'warn');
       await this.trackerReady;
       const p = this.settings.perf;
       await this.tracker.start(this.settings.tracking.deviceId, { fps: p.cameraFps, res: p.cameraRes });
@@ -387,7 +436,7 @@ class App {
       return true;
     } catch (e) {
       console.error(e);
-      const msg = e.name === 'NotAllowedError' ? 'Webcam permission was denied. Allow camera access in the address bar.' : `Webcam error: ${e.message}`;
+      const msg = e.name === 'NotAllowedError' ? 'A permissão da câmera foi negada. Libere a câmera e o microfone nas permissões do site.' : `Erro na câmera: ${e.message}`;
       this.status(msg, 'err');
       return false;
     }
@@ -412,7 +461,7 @@ class App {
     this.settings.tracking.autoStart = false; this.save();
     this.camButton.name('▶ Start webcam');
     this.applyScene();
-    this.status('Webcam stopped', 'warn');
+    this.status('Câmera desligada', 'warn');
   }
   // ---------------------------------------------------------------- microphone
   toggleMic() { if (this.mic.running) this.stopMic(); else this.startMic(); }
@@ -485,7 +534,7 @@ class App {
       if (a.enabled) this.status(`Loading arm tracking (${a.quality})…`, 'warn');
       await this.tracker.setPose(a.enabled ? a.quality : null);
       if (!a.enabled) this.armFilter.reset();
-      if (a.enabled && !this.tracker.running) this.status('Ready. Open “Face tracking” and press Start webcam.', 'warn');
+      if (a.enabled && !this.tracker.running) this.status('Pronto. Ligue a câmera na tela Início.', 'warn');
     } catch (e) {
       console.error(e);
       this.toast(`Arm tracking failed to load: ${e.message}`, true);
@@ -504,18 +553,21 @@ class App {
     const deg = (r) => `${Math.round((r * 180) / Math.PI)}°`;
     const tag = $('preview-tag');
     const text = !lost
-      ? `● tracking  ·  turn ${deg(pose.headYaw)}  nod ${deg(pose.headPitch)}  tilt ${deg(pose.headRoll)}${pose.blinkL || pose.blinkR ? '  ·  blink' : ''}`
-      : pose.lost ? '◌ face lost: holding pose' : '◌ no face';
+      ? `● rastreando  ·  giro ${deg(pose.headYaw)}  aceno ${deg(pose.headPitch)}  inclinação ${deg(pose.headRoll)}${pose.blinkL || pose.blinkR ? '  ·  piscando' : ''}`
+      : pose.lost ? '◌ rosto perdido: segurando a pose' : '◌ sem rosto';
     if (tag.textContent !== text) tag.textContent = text;
     tag.classList.toggle('lost', lost);
   }
 
   calibrate() {
     const r = this.tracker.raw;
-    if (!r) return this.toast('Start the webcam and face the camera first', true);
+    if (!r) { this.toast('Nenhum rosto encontrado. Olhe para a câmera e tente de novo.', true); return false; }
     this.settings.tracking.neutral = { yaw: r.yaw, pitch: r.pitch, roll: r.roll, x: r.x, y: r.y };
+    // Your eyes' resting (open) blink score, so the blink threshold fits your face.
+    this.settings.tracking.blinkBase = { L: Math.min(0.6, r.blinkL), R: Math.min(0.6, r.blinkR) };
     this.save();
-    this.toast('Calibrated: this is now your neutral pose');
+    this.toast('Calibrado: esta é a sua posição neutra');
+    return true;
   }
 
   // ---------------------------------------------------------------- settings files

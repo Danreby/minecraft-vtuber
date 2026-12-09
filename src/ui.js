@@ -82,7 +82,9 @@ export function buildGui(app) {
   fTrack.add(s.tracking, 'previewSize', { Small: 'small', Medium: 'medium', Large: 'large' }).name('Preview size').onChange(() => { app.applyScene(); save(); });
   fTrack.add(s.tracking, 'previewOnStream').name('Keep preview when UI hidden').onChange(() => { app.applyScene(); save(); });
   fTrack.add(s.tracking, 'mirror').name('Mirror (like a mirror)').onChange(save);
-  fTrack.add(s.tracking, 'smoothing', 0, 0.95, 0.01).name('Smoothing').onChange(save);
+  fTrack.add(s.tracking, 'stability', 0, 1, 0.01).name('Stability (steady at rest)').onChange(save);
+  fTrack.add(s.tracking, 'response', 0, 1, 0.01).name('Response (fast moves)').onChange(save);
+  fTrack.add(s.tracking, 'smoothing', 0, 0.95, 0.01).name('Extra smoothing').onChange(save);
   fTrack.add(s.tracking, 'headSensitivity', 0.2, 2.5, 0.05).name('Head sensitivity').onChange(save);
   fTrack.add(s.tracking, 'maxSpeed', 1, 20, 0.5).name('Max head turn speed').onChange(save);
   fTrack.add(s.tracking, 'returnAfter', 0, 30, 0.5).name('Face lost: re-centre after (s, 0 = never)').onChange(save);
@@ -102,7 +104,9 @@ export function buildGui(app) {
   fArms.add(s.arms, 'twistAmount', 0, 1.5, 0.05).name('Twist amount').onChange(save);
   fArms.add(s.arms, 'twistOffset', -180, 180, 5).name('Hand twist offset (°)').onChange(save);
   fArms.add(s.arms, 'depth', 0, 1.5, 0.05).name('Forward/back reach').onChange(save);
-  fArms.add(s.arms, 'smoothing', 0, 0.95, 0.01).name('Arm smoothing').onChange(save);
+  fArms.add(s.arms, 'stability', 0, 1, 0.01).name('Arm stability (steady at rest)').onChange(save);
+  fArms.add(s.arms, 'response', 0, 1, 0.01).name('Arm response (fast moves)').onChange(save);
+  fArms.add(s.arms, 'smoothing', 0, 0.95, 0.01).name('Extra arm smoothing').onChange(save);
   fArms.add(s.arms, 'minVisibility', 0.2, 0.95, 0.01).name('Visibility needed').onChange(save);
   fArms.close();
 
@@ -189,6 +193,9 @@ export function buildGui(app) {
   const restartCam = () => { save(); if (app.tracker.running) app.startCamera(); };
   const perf = () => { app.applyPerf(); save(); };
   fPerf.add(s.perf, 'showFps').name('Show FPS counter').onChange(perf);
+  // On integrated graphics the GPU is busy with the game and CPU tracking is often faster.
+  fPerf.add(s.perf, 'delegate', { 'Auto (GPU first)': 'auto', 'GPU': 'GPU', 'CPU': 'CPU' }).name('Tracking processor')
+    .onChange(() => { save(); app.toast('Tracking processor changed. Reload the page (or restart the app) to apply it.'); });
   fPerf.add({ go: () => app.fastPreset() }, 'go').name('⚡ Fast preset (slower PCs)');
   fPerf.add(s.perf, 'cameraFps', { '30 fps': 30, '60 fps (if your webcam supports it)': 60 }).name('Webcam frame rate').onChange(restartCam);
   fPerf.add(s.perf, 'cameraRes', { '640×480 (faster)': '480p', '1280×720': '720p' }).name('Webcam resolution').onChange(restartCam);

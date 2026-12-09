@@ -10,6 +10,7 @@
 // the bend decides the upper arm's turn and the hand only twists the forearm.
 // Without elbows: the rigid arm points at the wrist (or elbow) and turns with the hand.
 import * as THREE from 'three';
+import { OneEuroVec3, stabilityToMinCutoff, responseToBeta } from './filters.js';
 
 // MediaPipe pose landmark indices (subject's own left/right).
 const IDX = {
@@ -41,6 +42,7 @@ export class ArmFilter {
       bendDir: new THREE.Vector3(0, 0, 1), hand: new THREE.Vector3(0, 0, 1), handSeen: false,
     });
     this.arms = { left: arm(), right: arm() };
+    this.euro = new Map();   // landmark index -> OneEuroVec3
   }
 
   reset() {
@@ -50,9 +52,31 @@ export class ArmFilter {
   }
 
   /** image: normalised landmarks (for visibility), world: 3D landmarks in metres. */
+  /**
+   * One Euro on the arm landmarks (11-22), once per new body sample. Depth (z) gets half the
+   * cutoff, i.e. smoothing twice as strong, because it is the noisiest axis.
+   */
+  filterWorld(world, s) {
+    if (!world) { for (const f of this.euro.values()) f.reset(); this._lastWorld = null; return null; }
+    if (world === this._lastWorld) return this._world;
+    this._lastWorld = world;
+    const params = { minCutoff: stabilityToMinCutoff(s.stability ?? 0.7), beta: responseToBeta(s.response ?? 0.3), zScale: 0.5 };
+    const t = performance.now() / 1000;
+    const out = world.slice();
+    for (let i = 11; i <= 22 && i < world.length; i++) {
+      let f = this.euro.get(i);
+      if (!f) this.euro.set(i, (f = new OneEuroVec3()));
+      const v = f.set(params).filter(world[i], t);
+      out[i] = { ...world[i], x: v.x, y: v.y, z: v.z };
+    }
+    return (this._world = out);
+  }
+
   update(image, world, settings, dt) {
     const s = settings.arms, mirror = settings.tracking.mirror, elbows = settings.model.elbows;
-    const alpha = 1 - Math.pow(Math.min(0.97, s.smoothing), dt * 60 * 0.5 + 1e-4);
+    world = this.filterWorld(world, s);
+    // The landmarks are already filtered, so the final rotation easing can be lighter.
+    const alpha = 1 - Math.pow(Math.min(0.97, s.smoothing * 0.5), dt * 60 * 0.5 + 1e-4);
     const offsetDeg = THREE.MathUtils.degToRad(s.twistOffset || 0);
     // MediaPipe world space: x right (in the image), y down, z away from camera.
     // Avatar space: y up, z towards the camera. Mirroring flips x and swaps sides.
@@ -137,6 +161,7 @@ export class ArmFilter {
         arm.qe.slerp(_qE, alpha);
       } else {
         arm.handSeen = false;
+        for (const i of Object.values(src)) this.euro.get(i)?.reset();   // fresh start when it comes back
       }
       // Fade between idle and tracked so arms entering/leaving the frame don't pop.
       const target = arm.seen ? 1 : 0;

@@ -42,12 +42,15 @@ export const DEFAULTS = () => ({
   },
   tracking: {
     mirror: true,
-    smoothing: 0.6,
+    smoothing: 0.6,          // per-frame easing on top of the filter below
+    stability: 0.6,          // 0..1 how steady the head is at rest (One Euro minCutoff)
+    response: 0.5,           // 0..1 how quickly it follows fast moves (One Euro beta)
     headSensitivity: 1.0,
     pitchInvert: false,
     bodyFollow: 0.3,
     lean: 1.0,
-    blinkThreshold: 0.45,
+    blinkThreshold: 0.45,    // relative to your calibrated open-eye score (see blink.js)
+    blinkBase: { L: 0, R: 0 }, // open-eye blink scores recorded by Calibrate
     winks: false,
     showPreview: true,
     overlay: 'contours',     // mesh | contours | points | off
@@ -68,6 +71,8 @@ export const DEFAULTS = () => ({
     twistAmount: 1.0,
     twistOffset: 0,          // degrees, fine-tunes which way the palm (inner arm face) points
     smoothing: 0.55,
+    stability: 0.7,          // One Euro on the arm landmarks, like tracking.stability
+    response: 0.3,
     minVisibility: 0.6,      // below this an arm counts as out of view -> idle pose
   },
   obs: {
@@ -76,11 +81,13 @@ export const DEFAULTS = () => ({
   perf: {
     cameraFps: 30,           // requested webcam frame rate: 30 | 60
     cameraRes: '480p',       // 480p | 720p
-    bodyEvery: 1,            // run body (arm) tracking on every Nth video frame
+    bodyEvery: 2,            // run body (arm) tracking on every Nth video frame
     renderScale: 1,          // 0.25..1 of the screen's pixel density (capped at 2x)
     maxFps: 0,               // render frame cap, 0 = match the display
     shadowSize: 2048,        // shadow map resolution
     showFps: false,
+    tier: 'equilibrado',     // home screen preset: leve | equilibrado | qualidade (see PERF_TIERS in home.js)
+    delegate: 'auto',        // tracking processor: auto (GPU, CPU if that fails) | GPU | CPU
   },
   animation: {
     breathing: 1.0,

@@ -150,7 +150,8 @@ export class FaceEditor {
 
   refreshSwatches() {
     const extra = ['#000000', '#ffffff', '#3a1418', '#7a2530', '#d46a7e'];
-    const cols = [...new Set([...this.recent, ...facePalette(this.app.skin, this.app.settings.model.showOuter), ...extra])].slice(0, 20);
+    const cols = [...new Set([...this.recent, ...facePalette(this.app.skin, this.app.settings.model.showOuter), ...extra])]
+      .filter((c) => /^#[0-9a-f]{6}$/i.test(c)).slice(0, 20);   // colours can come from an imported settings file
     const box = this.el.querySelector('.fe-swatches');
     box.innerHTML = cols.map((c) => `<button style="background:${c}" data-c="${c}" title="${c}"></button>`).join('');
     box.querySelectorAll('button').forEach((b) => (b.onclick = () => { this.color = b.dataset.c; this.tool = 'pencil'; this.refreshTools(); }));
