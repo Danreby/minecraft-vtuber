@@ -54,3 +54,37 @@ test('every catalog item is valid and builds', async () => {
     assert.ok(ids.has(id), `missing ${id}`);
   }
 });
+
+const png = () => import('../src/items/png.js');
+
+/** w×h RGBA, every pixel opaque red unless `clear` lists [x, y] to make transparent. */
+function rgba(w, h, clear = []) {
+  const a = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h; i++) a.set([255, 0, 0, 255], i * 4);
+  for (const [x, y] of clear) a[(y * w + x) * 4 + 3] = 0;
+  return a;
+}
+
+test('gridFromRgba skips transparent pixels and is one voxel deep', async () => {
+  const { gridFromRgba } = await png();
+  const g = gridFromRgba(rgba(2, 2, [[1, 0]]), 2, 2);
+  assert.deepStrictEqual([g.w, g.h, g.d], [2, 2, 1]);
+  assert.strictEqual([...g.cells].filter(Boolean).length, 3);
+  // The image stands upright: its top row is the highest layer.
+  assert.strictEqual(g.cells[(1 * g.d + 0) * g.w + 1], 0, 'top-right pixel was transparent');
+});
+
+test('images bigger than 16 are halved', async () => {
+  const { gridFromRgba } = await png();
+  const g = gridFromRgba(rgba(32, 32), 32, 32);
+  assert.deepStrictEqual([g.w, g.h, g.d], [16, 16, 1]);
+  assert.deepStrictEqual([gridFromRgba(rgba(16, 8), 16, 8).w], [16]);
+});
+
+test('checkPngFile refuses other types and big files', async () => {
+  const { checkPngFile, MAX_PNG_BYTES } = await png();
+  assert.strictEqual(checkPngFile({ type: 'image/png', size: 900 }), null);
+  assert.strictEqual(checkPngFile({ type: 'image/jpeg', size: 900 }), 'tipo');
+  assert.strictEqual(checkPngFile({ type: 'image/png', size: 20000 }), 'tamanho');
+  assert.strictEqual(MAX_PNG_BYTES, 16384);
+});
