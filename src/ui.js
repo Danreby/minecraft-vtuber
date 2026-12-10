@@ -94,6 +94,7 @@ export function buildGui(app) {
   fTrack.add(s.tracking, 'mirror').name('Mirror (like a mirror)').onChange(save);
   fTrack.add(s.tracking, 'stability', 0, 1, 0.01).name('Stability (steady at rest)').onChange(save);
   fTrack.add(s.tracking, 'response', 0, 1, 0.01).name('Response (fast moves)').onChange(save);
+  fTrack.add(s.tracking, 'predict', 0, 1, 0.05).name('Prediction (less lag)').onChange(save);
   fTrack.add(s.tracking, 'smoothing', 0, 0.95, 0.01).name('Extra smoothing').onChange(save);
   fTrack.add(s.tracking, 'headSensitivity', 0.2, 2.5, 0.05).name('Head sensitivity').onChange(save);
   fTrack.add(s.tracking, 'maxSpeed', 1, 20, 0.5).name('Max head turn speed').onChange(save);

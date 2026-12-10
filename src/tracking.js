@@ -388,6 +388,10 @@ export class FaceTracker {
 }
 
 /** Turns raw tracker output into a smoothed avatar pose. */
+const PREDICT_MAX_S = 0.15;      // lead at predict = 1, seconds
+const PREDICT_DEADZONE = 0.3;    // rad/s: nothing projected below this, all of it from twice this
+const PREDICT_MAX_RAD = 0.25;    // never aim further ahead than this
+
 export class PoseFilter {
   constructor() {
     this.pose = { headYaw: 0, headPitch: 0, headRoll: 0, lean: 0, blinkL: false, blinkR: false, mouthLevel: 0, talk: 0, t: 0, lost: false };
@@ -402,6 +406,8 @@ export class PoseFilter {
     // One Euro on each new measurement (not on every render frame): steady at rest, quick when moving.
     this.euro = { yaw: new OneEuro(), pitch: new OneEuro(), roll: new OneEuro(), x: new OneEuro() };
     this.measured = null;   // latest filtered measurement
+    this.vel = { yaw: 0, pitch: 0, roll: 0 };   // speed of the filtered head, rad/s (for prediction)
+    this.velT = null;
     this.blink = { L: new BlinkDetector(), R: new BlinkDetector(), both: new BlinkDetector() };
   }
 
@@ -423,11 +429,19 @@ export class PoseFilter {
         const params = { minCutoff: stabilityToMinCutoff(tr.stability), beta: responseToBeta(tr.response) };
         const t = now / 1000, e = this.euro;
         for (const f of Object.values(e)) f.set(params);
+        const prev = this.measured;
         this.measured = {
           ...raw,
           yaw: e.yaw.filter(raw.yaw, t), pitch: e.pitch.filter(raw.pitch, t),
           roll: e.roll.filter(raw.roll, t), x: e.x.filter(raw.x, t),
         };
+        // Speed of the filtered head, lightly low-passed (cutoff ~4 Hz): what prediction follows.
+        const dtm = this.velT === null ? 0 : t - this.velT;
+        this.velT = t;
+        if (prev && dtm > 0 && dtm < 0.25) {
+          const k = 1 - Math.exp(-dtm * 2 * Math.PI * 4);
+          for (const a of ['yaw', 'pitch', 'roll']) this.vel[a] += k * ((this.measured[a] - prev[a]) / dtm - this.vel[a]);
+        } else this.vel = { yaw: 0, pitch: 0, roll: 0 };
       }
     }
     const good = raw && !this.rejected ? this.measured : null;
@@ -436,10 +450,17 @@ export class PoseFilter {
     if (good) {
       const n = tr.neutral, k = tr.headSensitivity, m = tr.mirror ? -1 : 1;
       const clamp = (v, a) => Math.max(-a, Math.min(a, v));
+      // Prediction: the filters below make the head lag (~0.1 s); aim ahead along its speed. Slow
+      // drifts (under 0.3 rad/s, i.e. noise and tiny moves) are not projected, so a still head stays still.
+      const lead = Math.max(0, Math.min(1, +tr.predict || 0)) * PREDICT_MAX_S;
+      const ahead = (a) => {
+        const v = this.vel[a], ramp = Math.max(0, Math.min(1, Math.abs(v) / PREDICT_DEADZONE - 1));
+        return clamp(v * ramp * lead, PREDICT_MAX_RAD);
+      };
       target = {
-        headYaw: clamp((good.yaw - n.yaw) * k * m, 1.3),
-        headPitch: clamp((good.pitch - n.pitch) * k * (tr.pitchInvert ? -1 : 1), 0.9),
-        headRoll: clamp((good.roll - n.roll) * k * m, 0.8),
+        headYaw: clamp((good.yaw + ahead('yaw') - n.yaw) * k * m, 1.3),
+        headPitch: clamp((good.pitch + ahead('pitch') - n.pitch) * k * (tr.pitchInvert ? -1 : 1), 0.9),
+        headRoll: clamp((good.roll + ahead('roll') - n.roll) * k * m, 0.8),
         lean: clamp(-(good.x - n.x) * 0.012 * tr.lean * m, 0.35),
       };
       this.held = target;

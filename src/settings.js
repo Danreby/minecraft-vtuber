@@ -54,6 +54,7 @@ export const DEFAULTS = () => ({
     smoothing: 0.6,          // per-frame easing on top of the filter below
     stability: 0.6,          // 0..1 how steady the head is at rest (One Euro minCutoff)
     response: 0.5,           // 0..1 how quickly it follows fast moves (One Euro beta)
+    predict: 0.5,            // 0..1 aim the head ahead along its speed to cancel filter lag (0.5 ≈ halves it)
     headSensitivity: 1.0,
     pitchInvert: false,
     bodyFollow: 0.3,
