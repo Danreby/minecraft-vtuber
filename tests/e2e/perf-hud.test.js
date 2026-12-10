@@ -39,3 +39,13 @@ test('with the camera on and a hand item, the numbers include each detector', as
   await page.evaluate(() => { app.settings.items.hand = null; app.settings.perf.showFps = false; app.applyPerf(); app.save(); return app.applyItems(); });
   await page.waitForTimeout(800);
 });
+
+test('the stage canvas lets the browser swap buffers (no kept drawing buffer)', async (t) => {
+  b ||= await launch();
+  const page = await b.context.newPage();
+  t.after(() => page.close().catch(() => {}));
+  await page.goto(`${b.base}/`);
+  await page.waitForFunction(() => window.app?.stage, null, { timeout: 30000 });
+  // Keeping the buffer forces a copy every frame; nothing reads the canvas back.
+  assert.strictEqual(await page.evaluate(() => app.stage.renderer.getContext().getContextAttributes().preserveDrawingBuffer), false);
+});
