@@ -22,6 +22,7 @@ import { fetchState, fetchBackground, uploadBackground, deleteBackground, Link, 
 import { prepareSkin, loadImage } from './skin.js';
 import { capeFromFile, capeFromHash, capeFromDataURL, storeCape, storedCape } from './cape.js';
 import { CapePicker } from './capepicker.js';
+import { pickDelegate, costOf } from './delegate.js';
 
 const $ = (id) => document.getElementById(id);
 // /overlay = the OBS Browser Source: no UI, no webcam, just the model driven by the control page.
@@ -119,7 +120,7 @@ class App {
     if (preferLocal) this.pushState();
 
     // Load the tracking model in the background so the page appears immediately.
-    this.tracker.delegatePref = this.settings.perf.delegate;
+    this.tracker.delegatePref = this.processorChoice();
     this.tracker.onWorkerLost = () => this.toast('O rastreamento travou e foi reiniciado no modo principal', true);
     this.trackerReady = this.tracker.init().then(() => this.applyArms()).catch((e) => { console.error(e); this.status(`Face tracking failed to load: ${e.message}`, 'err'); throw e; });
     // A saved hand item loads its detector once tracking is up, off the trackerReady chain: the hand
@@ -342,6 +343,67 @@ class App {
     el.innerHTML = parts.join('<span class="sep">|</span>');
   }
 
+  /** The processor to start tracking on: the user's pick, or on "auto" the one measured as faster. */
+  processorChoice() {
+    const p = this.settings.perf;
+    return p.delegate === 'auto' ? (p.autoDelegate || 'auto') : p.delegate;
+  }
+
+  /** The processor setting changed: switch now, without a reload. Picking "auto" measures again. */
+  applyDelegate() {
+    const p = this.settings.perf;
+    if (p.delegate === 'auto') {
+      p.autoDelegate = null; this.save();
+      if (this.tracker.running) return this.autoDelegate();
+    }
+    return this.tracker.switchDelegate(this.processorChoice());
+  }
+
+  /**
+   * On "auto", run tracking on the GPU and then on the CPU for a couple of seconds each, keep the
+   * faster (the CPU unless the GPU is clearly faster) and remember it. Runs once; needs the camera.
+   */
+  async autoDelegate() {
+    const p = this.settings.perf, t = this.tracker;
+    if (p.delegate !== 'auto' || p.autoDelegate || this._benching || !t.running) return;
+    this._benching = true;
+    const fast = new URLSearchParams(location.search).has('benchfast');   // test hook: shorter runs
+    const [skip, take, limit] = fast ? [3, 8, 20000] : [20, 60, 30000];
+    const costs = {};
+    try {
+      for (const d of ['GPU', 'CPU']) {
+        if (p.delegate !== 'auto' || !t.running) return;
+        await t.switchDelegate(d);
+        costs[d] = t.delegate === d ? await this.measureTracking(skip, take, limit) : null;   // GPU may be unavailable
+      }
+      const pick = pickDelegate(costs);
+      if (p.delegate !== 'auto' || !pick) return;
+      p.autoDelegate = pick; this.save();
+      if (t.delegate !== pick) await t.switchDelegate(pick);
+      console.info('Tracking processor measured (ms per frame):', costs, '->', pick);
+    } finally { this._benching = false; }
+  }
+
+  /** Average tracking cost per frame over the next `take` results, after skipping `skip` warm-up ones. */
+  measureTracking(skip, take, limit) {
+    const t = this.tracker;
+    return new Promise((resolve) => {
+      const rows = [];
+      let seen = 0;
+      const done = (v) => { clearTimeout(timer); if (t.onSample === onSample) t.onSample = null; resolve(v); };
+      const timer = setTimeout(() => done(null), limit);
+      const onSample = (r) => {
+        if (r.error || ++seen <= skip) return;
+        rows.push(r);
+        if (rows.length >= take) {
+          const every = Math.max(1, t.bodyEvery | 0);
+          done(costOf(rows, { bodyOn: t.bodyOn, handsOn: t.handsOn, bodyEvery: every, handEvery: Math.max(3, every) }));
+        }
+      };
+      t.onSample = onSample;
+    });
+  }
+
   /** Apply the Performance settings that don't need a restart. */
   applyPerf() {
     const p = this.settings.perf;
@@ -526,6 +588,12 @@ class App {
       this.camButton.name('■ Stop webcam');
       this.settings.tracking.autoStart = true; this.save();
       this.applyScene();
+      // First run on "auto": measure both processors once the camera has settled. (Skipped under
+      // automation, where it would reshuffle the tracker mid-test; the tests call autoDelegate() directly.)
+      if (this.settings.perf.delegate === 'auto' && !this.settings.perf.autoDelegate && !navigator.webdriver) {
+        clearTimeout(this._benchTimer);
+        this._benchTimer = setTimeout(() => this.autoDelegate(), 4000);
+      }
       const cams = await FaceTracker.cameras();
       const opts = { 'Default camera': '' };
       cams.forEach((c, i) => { opts[c.label || `Camera ${i + 1}`] = c.deviceId; });

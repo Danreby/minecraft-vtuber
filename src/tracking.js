@@ -65,7 +65,7 @@ export class FaceTracker {
   async init() {
     const face = (this._faceModel = (await exists(LOCAL_MODEL)) ? LOCAL_MODEL : REMOTE_MODEL);
     const q = new URLSearchParams(location.search);
-    const noWorker = q.has('noworker');   // test hook: force the fallback
+    const noWorker = (this._noWorker = q.has('noworker'));   // test hook: force the fallback
     this.delegatePref = q.get('delegate') || this.delegatePref || 'auto';
     if (!noWorker && await this.startWorker(new URL(face, location.href).href)) return;
     await this.initMain(face);
@@ -108,9 +108,11 @@ export class FaceTracker {
     try {
       if (this.delegatePref === 'CPU') throw new Error('CPU chosen');
       this.landmarker = await FaceLandmarker.createFromOptions(fileset, opts(model, 'GPU'));
+      this.delegate = 'GPU';
     } catch (e) {
       console.warn('GPU delegate failed, using CPU', e);
       this.landmarker = await FaceLandmarker.createFromOptions(fileset, opts(model, 'CPU'));
+      this.delegate = 'CPU';
     }
     this.mode = 'main';
   }
@@ -351,6 +353,35 @@ export class FaceTracker {
       .catch((e) => console.error('Main-thread tracking failed too', e));
   }
 
+  /**
+   * Restart MediaPipe on another processor ('auto' | 'GPU' | 'CPU') while the camera keeps running.
+   * The body and hand detectors that were on come back on. Resolves once face tracking runs again.
+   */
+  switchDelegate(pref) {
+    // One switch at a time: a worker still starting must not land after a newer one.
+    this._switching = (this._switching || Promise.resolve()).catch(() => {}).then(() => this._switchNow(pref));
+    return this._switching;
+  }
+
+  async _switchNow(pref) {
+    this.delegatePref = pref;
+    const quality = this.poseQuality, hands = this.handsWanted;
+    this.worker?.terminate(); this.worker = null;
+    this.landmarker?.close(); this.landmarker = null;
+    this.pose?.close(); this.pose = null;
+    this.hands?.close(); this.hands = null;
+    this.mode = 'switching';      // poll() does nothing until the new models load
+    this._gen++; this._busy = false; this._pending = false; this._result = null; this._strikes = 0;
+    this._answered = false; this._firstSentAt = 0;
+    this.loadPause.clear();
+    this.raw = null; this.poseQuality = null; this.handsWanted = false; this.handsOn = false;
+    this._handsGen++;
+    const face = new URL(this._faceModel, location.href).href;
+    if (this._noWorker || !(await this.startWorker(face))) await this.initMain(this._faceModel);
+    await this.setPose(quality);
+    await this.setHands(hands);
+  }
+
   countFps(now, frame) {
     if (frame) this._frames++;
     if (now - this._fpsT > 1000) {
@@ -361,7 +392,9 @@ export class FaceTracker {
   }
 
   /** Shared by both modes: turn one tracker result into raw/landmarks/pose fields. */
-  applyResult({ face, pose, poseRan, faceMs, poseMs, hands, handsRan, handsMs }) {
+  applyResult(r) {
+    const { face, pose, poseRan, faceMs, poseMs, hands, handsRan, handsMs } = r;
+    this.onSample?.(r);   // raw costs, for measuring the processors
     if (handsRan) { this.handsImage = hands ?? []; this.handsMs += ((handsMs || 0) - this.handsMs) * 0.1; }
     const now = performance.now();
     this.faceMs += (faceMs - this.faceMs) * 0.1;

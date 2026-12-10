@@ -103,7 +103,8 @@ export const DEFAULTS = () => ({
     shadowSize: 2048,        // shadow map resolution
     showFps: false,
     tier: 'equilibrado',     // home screen preset: leve | equilibrado | qualidade (see PERF_TIERS in home.js)
-    delegate: 'auto',        // tracking processor: auto (GPU, CPU if that fails) | GPU | CPU
+    delegate: 'auto',        // tracking processor: auto (measured once, the faster wins) | GPU | CPU
+    autoDelegate: null,      // on auto: the processor measured as faster ('GPU' | 'CPU'), null = not measured yet
   },
   animation: {
     breathing: 1.0,
