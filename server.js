@@ -10,6 +10,7 @@
 // `node server.js` starts it directly. The desktop app (electron/main.js) imports
 // start() and runs it in its own process, with its own data folder.
 const http = require('http');
+const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const { WebSocketServer } = require('ws');
@@ -54,6 +55,112 @@ function allowedHost(host, port) {
   return !!m && Number(m[2] || 80) === port;
 }
 
+// ---- Capes ------------------------------------------------------------------------
+// Official cape textures live on textures.minecraft.net, which sends no CORS headers,
+// so the server fetches them (once) and caches them in <data>/capes/.
+const CAPE_LIST = path.join(ROOT, 'src', 'capes.json');
+const CATALOG_MAX_AGE = 24 * 3600e3;
+
+function httpsGet(url, headers = {}, redirects = 2) {
+  return new Promise((resolve, reject) => {
+    const req = https.get(url, { headers: { 'User-Agent': 'minecraft-vtuber', ...headers }, timeout: 10000 }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirects > 0) {
+        res.resume();
+        return resolve(httpsGet(new URL(res.headers.location, url).href, headers, redirects - 1));
+      }
+      const chunks = []; let size = 0;
+      res.on('data', (c) => { size += c.length; if (size > 2e6) req.destroy(new Error('Response too large')); else chunks.push(c); });
+      res.on('end', () => resolve({ status: res.statusCode, type: String(res.headers['content-type'] || ''), body: Buffer.concat(chunks) }));
+    });
+    req.on('timeout', () => req.destroy(new Error('Timed out')));
+    req.on('error', reject);
+  });
+}
+
+const HASH_RE = /^[0-9a-f]{32,64}$/;
+const MISSING_TTL = 10 * 60e3;        // remember capes Mojang didn't serve for 10 minutes
+const CATALOG_RETRY = 5 * 60e3;       // after a failed MineSkin lookup, wait 5 minutes before trying again
+/** Cape catalog and downloads for one server, cached in dataDir/capes. */
+function capeService(dataDir) {
+  const CAPE_DIR = path.join(dataDir, 'capes');
+  const CATALOG_CACHE = path.join(CAPE_DIR, 'catalog.json');
+  fs.mkdirSync(CAPE_DIR, { recursive: true });
+  const capeFetches = new Map();        // hash -> in-flight download, so parallel requests share one
+  const capeMissing = new Map();        // hash -> time until which it isn't retried
+
+  async function handleCape(res, hash) {
+    if (!HASH_RE.test(hash)) return send(res, 400, 'Bad cape id');
+    const file = path.join(CAPE_DIR, `${hash}.png`);
+    if (!fs.existsSync(file)) {
+      // Only capes from the catalog are downloaded, so data/capes/ can't grow past the
+      // list of official capes (a few dozen ~1 KB files) however many ids are requested.
+      // The built-in list is checked first, so most capes never wait on MineSkin.
+      let known = builtinCapes().some((c) => c.hash === hash);
+      if (!known) { try { known = (await capeCatalog()).some((c) => c.hash === hash); } catch {} }
+      if (!known) return send(res, 404, 'Unknown cape');
+      if ((capeMissing.get(hash) || 0) > Date.now()) return send(res, 502, 'Cape unavailable (failed recently)');
+      if (!capeFetches.has(hash)) {
+        capeFetches.set(hash, httpsGet(`https://textures.minecraft.net/texture/${hash}`).then((r) => {
+          // PNG signature check: never cache anything that isn't an image.
+          if (r.status !== 200 || r.body.subarray(0, 4).toString('hex') !== '89504e47') throw new Error(`HTTP ${r.status}`);
+          fs.writeFileSync(file, r.body);
+          capeMissing.delete(hash);
+        }).catch((e) => { capeMissing.set(hash, Date.now() + MISSING_TTL); throw e; })
+          .finally(() => capeFetches.delete(hash)));
+      }
+      try { await capeFetches.get(hash); } catch (e) { return send(res, 502, `Cape unavailable: ${e.message}`); }
+    }
+    res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=604800' });
+    fs.createReadStream(file).pipe(res);
+  }
+
+  const builtinCapes = () => JSON.parse(fs.readFileSync(CAPE_LIST, 'utf8')).capes;
+
+  // MineSkin's live list, kept in memory. Parallel callers share one lookup, and a failed
+  // lookup is remembered for a few minutes (falling back to the last saved copy, if any),
+  // so an unreachable MineSkin costs one request, not one per cape.
+  let liveCapes = null;     // { capes, until }
+  let liveLookup = null;    // in-flight lookup
+  function mineskinCapes() {
+    if (liveCapes && Date.now() < liveCapes.until) return Promise.resolve(liveCapes.capes);
+    if (liveLookup) return liveLookup;
+    liveLookup = (async () => {
+      let saved = null;
+      try { saved = JSON.parse(fs.readFileSync(CATALOG_CACHE, 'utf8')); } catch {}
+      if (saved && Date.now() - saved.fetched < CATALOG_MAX_AGE) {
+        liveCapes = { capes: saved.capes, until: saved.fetched + CATALOG_MAX_AGE };
+        return liveCapes.capes;
+      }
+      try {
+        const r = await httpsGet('https://api.mineskin.org/v2/capes', { Accept: 'application/json' });
+        const json = JSON.parse(r.body.toString('utf8'));
+        const capes = (json.capes || []).map((c) => ({ name: String(c.alias || ''), hash: String(c.url || '').split('/').pop() }))
+          .filter((c) => c.name && HASH_RE.test(c.hash));
+        fs.writeFileSync(CATALOG_CACHE, JSON.stringify({ fetched: Date.now(), capes }));
+        liveCapes = { capes, until: Date.now() + CATALOG_MAX_AGE };
+      } catch {
+        // Offline: the built-in list (plus any older saved copy) still works.
+        liveCapes = { capes: saved?.capes || [], until: Date.now() + CATALOG_RETRY };
+      }
+      return liveCapes.capes;
+    })().finally(() => { liveLookup = null; });
+    return liveLookup;
+  }
+
+  /** Built-in list + MineSkin's live list of known capes. */
+  async function capeCatalog() {
+    const builtin = builtinCapes();
+    const live = await mineskinCapes();
+    const seen = new Set(builtin.map((c) => c.hash));
+    const names = new Set(builtin.map((c) => c.name.toLowerCase().replace(/[^a-z0-9]/g, '')));
+    const extra = live.filter((c) => !seen.has(c.hash) && !names.has(c.name.toLowerCase().replace(/[^a-z0-9]/g, '')))
+      .map((c) => ({ ...c, group: 'More' }));
+    return [...builtin, ...extra];
+  }
+
+  return { capeCatalog, handleCape };
+}
+
 /** Writes and WebSockets only from our own pages (blocks other websites from changing your setup). */
 function allowedOrigin(origin, port, requirePresent = false) {
   if (!origin) return !requirePresent;   // OBS and same-page requests may omit it
@@ -80,6 +187,7 @@ function start({ port = DEFAULT_PORT, dataDir = path.join(ROOT, 'data'), host = 
   const STATE_FILE = path.join(dataDir, 'state.json');
   const BG_FILE = path.join(dataDir, 'background.bin');
   const BG_META = path.join(dataDir, 'background.json');
+  const capes = capeService(dataDir);
   let actualPort = port;
   let wss;
 
@@ -143,6 +251,12 @@ function start({ port = DEFAULT_PORT, dataDir = path.join(ROOT, 'data'), host = 
       return serveFile(res, STATE_FILE, 'application/json');
     }
     if (urlPath === '/api/background') return handleBackground(req, res);
+    if (urlPath === '/api/capes') {
+      capes.capeCatalog().then((list) => send(res, 200, JSON.stringify({ capes: list }), 'application/json'))
+        .catch((e) => send(res, 500, e.message));
+      return;
+    }
+    if (urlPath.startsWith('/api/cape/')) return capes.handleCape(res, urlPath.slice('/api/cape/'.length));
     if (urlPath === '/' || urlPath === '/overlay' || urlPath === '/overlay/') urlPath = '/index.html';
     const file = publicFile(urlPath);
     if (!file) return send(res, 404, 'Not found');
