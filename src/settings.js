@@ -1,3 +1,5 @@
+import { CATALOG } from './items/catalog.js';
+import { MAX_CUSTOM } from './items/png.js';
 // All user-adjustable settings, with defaults. Persisted to localStorage.
 const KEY = 'mcvt.settings.v1';
 
@@ -129,6 +131,14 @@ export const DEFAULTS = () => ({
     fov: 30,
     camera: null,            // { pos:[x,y,z], target:[x,y,z] } saved from orbit
   },
+  items: {
+    head: [],                // ids of head accessories that are on
+    hand: null,              // id of the item shown in the closed hand, or null
+    handSide: 'right',       // right | left | both: which hand of the model shows it
+    adjust: {},              // id -> { pos:[x,y,z], rot:[x,y,z] (degrees), scale }
+    custom: [],              // user PNGs: { id, name, slot, png (data URL) }
+    handThreshold: 1.3,      // finger openness below this counts as a closed hand
+  },
 });
 
 // Deep-merge saved values onto defaults so new settings appear after updates.
@@ -142,10 +152,57 @@ function merge(base, saved) {
   return out;
 }
 
+const SLOTS = new Set(['topo', 'rosto', 'nuca', 'mao']);
+const SIDES = new Set(['right', 'left', 'both']);
+const PNG_URL = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
+
+/** Drop item data that no longer makes sense (unknown ids, bad PNGs, duplicates). */
+export function cleanItems(items) {
+  const it = { ...DEFAULTS().items, ...(items && typeof items === 'object' ? items : {}) };
+  const seen = new Set(CATALOG.map((c) => c.id));
+  const custom = [];
+  for (const c of Array.isArray(it.custom) ? it.custom : []) {
+    if (custom.length >= MAX_CUSTOM) break;
+    if (!c || typeof c.id !== 'string' || seen.has(c.id) || !SLOTS.has(c.slot) || typeof c.png !== 'string' || !PNG_URL.test(c.png)) continue;
+    seen.add(c.id);
+    custom.push({ id: c.id, name: String(c.name || c.id).slice(0, 40), slot: c.slot, png: c.png });
+  }
+  const known = (id) => typeof id === 'string' && seen.has(id);
+  const adjust = {};
+  const num = (v, d) => (Number.isFinite(+v) && v !== null && v !== '' ? +v : d);
+  const vec = (v) => [0, 1, 2].map((i) => num(Array.isArray(v) ? v[i] : 0, 0));
+  for (const [id, a] of Object.entries(it.adjust && typeof it.adjust === 'object' ? it.adjust : {})) {
+    if (!known(id) || !a || typeof a !== 'object') continue;
+    adjust[id] = { pos: vec(a.pos), rot: vec(a.rot), scale: Math.min(5, Math.max(0.1, num(a.scale, 1))) };
+  }
+  return {
+    ...it,
+    head: [...new Set((Array.isArray(it.head) ? it.head : []).filter(known))],
+    hand: known(it.hand) ? it.hand : null,
+    handSide: SIDES.has(it.handSide) ? it.handSide : 'right',
+    adjust,
+    custom,
+    handThreshold: Number.isFinite(+it.handThreshold) ? +it.handThreshold : 1.3,
+  };
+}
+
+/** Remove a user PNG and every reference to it. */
+export function removeCustom(items, id) {
+  const { [id]: _, ...adjust } = items.adjust;
+  return { ...items, custom: items.custom.filter((c) => c.id !== id), head: items.head.filter((h) => h !== id), hand: items.hand === id ? null : items.hand, adjust };
+}
+
+/** Changes only when something that affects the items' geometry or placement changes. */
+export function itemsSignature(items) {
+  return JSON.stringify([items.head, items.hand, items.handSide, items.adjust, items.custom.map((c) => [c.id, c.slot, c.png])]);
+}
+
+const withCleanItems = (s) => { s.items = cleanItems(s.items); return s; };
+
 export function loadSettings() {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return merge(DEFAULTS(), JSON.parse(raw));
+    if (raw) return withCleanItems(merge(DEFAULTS(), JSON.parse(raw)));
   } catch (e) { console.warn('Could not load settings', e); }
   return DEFAULTS();
 }
@@ -159,5 +216,5 @@ export function saveSettings(s) {
 }
 
 export function mergeImported(json) {
-  return merge(DEFAULTS(), json);
+  return withCleanItems(merge(DEFAULTS(), json));
 }

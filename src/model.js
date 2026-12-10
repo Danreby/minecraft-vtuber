@@ -197,6 +197,7 @@ export class Avatar {
     this.root.add(g.rightLeg, g.leftLeg, g.torso);
     g.torso.add(g.body, g.rightArm, g.leftArm, g.head);
     this.meshes = {};
+    this.itemMeshes = new Set();   // accessories and hand items (see items/rig.js), lit like the body
     this.faceCache = new Map();
     this.faceKey = null;
     // Sits in world space (added to the scene by the host), positioned each frame from the head pivot.
@@ -218,7 +219,7 @@ export class Avatar {
     // Elbow joint: the row (counted from the shoulder, 0 = top) that stretches.
     // Arm groups pivot at the shoulder; the arm's top is at y = 2.
     const row = Math.max(1, Math.min(10, Math.round(m.elbowRow)));
-    const splitY = 1.5 - row;                    // middle of the joint row
+    const splitY = (this.splitY = 1.5 - row);     // middle of the joint row
     this.elbows = {};
     for (const [name, def] of Object.entries(defs)) {
       const old = this.meshes[name];
@@ -260,6 +261,20 @@ export class Avatar {
     this.material.roughness = m.roughness;
     const mat = m.shading === 'unlit' ? this.unlitMaterial : this.material;
     for (const mesh of Object.values(this.meshes)) mesh.material = mat;
+    for (const mesh of this.itemMeshes) mesh.material = mat;
+  }
+
+  currentMaterial() { return this.settings?.model.shading === 'unlit' ? this.unlitMaterial : this.material; }
+
+  /** The node a hand item hangs from: the forearm bone with elbows, otherwise the whole arm. */
+  handAnchor(side) {
+    return this.elbows?.[side] || this.groups[side === 'left' ? 'leftArm' : 'rightArm'];
+  }
+
+  /** y of the middle of the hand in handAnchor(side)'s space (the arm ends at y = -10). */
+  handOffsetY(side) {
+    const HAND_Y = -8.5;
+    return this.elbows?.[side] ? HAND_Y - this.splitY : HAND_Y;
   }
 
   // ---- Face expressions -------------------------------------------------

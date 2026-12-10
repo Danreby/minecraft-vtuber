@@ -21,14 +21,29 @@ Para testar sem instalar, use `npm run app`. A versão de navegador continua fun
 
 ### Primeiro uso
 
-A tela Início, à esquerda, tem quatro passos:
+A tela Início, à esquerda, tem cinco passos:
 
 1. **Skin:** digite seu nome no Minecraft e clique em Carregar, ou envie um PNG.
 2. **Câmera:** clique em Ligar câmera, olhe reto para ela e clique em Calibrar. A calibração também aprende como seus olhos ficam abertos, o que evita piscadas falsas. Se o modelo tremer parado, suba a Estabilidade. Se ele demorar a acompanhar, suba a Resposta.
 3. **Microfone (opcional):** ligue para a boca abrir quando você fala. Se ela não abrir, suba a Sensibilidade.
-4. **Streamlabs:** copie o link do overlay.
+4. **Itens (opcional):** chapéus, óculos e outros acessórios, e um item que aparece na mão quando você fecha o punho. Veja abaixo.
+5. **Streamlabs:** copie o link do overlay.
 
 No rodapé, **Desempenho** escolhe entre Leve, Equilibrado e Qualidade. Se o jogo ficar pesado, use Leve. **Avançado** abre o painel completo, com iluminação, nametag, editor de rostos e o resto. A tecla H esconde tudo.
+
+### Itens e a mão fechada
+
+Em **Na cabeça**, clique num item para colocar ou tirar. Dá para usar vários ao mesmo tempo, como cartola e óculos.
+
+Em **Na mão fechada**, escolha um item (microfone, espada ou varinha) e qual mão usar. Com a mão aberta, o modelo fica como está. Quando você fecha a mão, o item aparece na mão do modelo e some de novo quando você abre. Isso precisa da câmera ligada, e a mão tem que aparecer na imagem: se ela ficar abaixo da borda da câmera, o app não vê se está aberta ou fechada. O texto embaixo da escolha mostra o que o app está vendo agora.
+
+O detector de mãos só carrega quando há um item de mão escolhido. Ele custa um pouco de desempenho (no teste, cerca de 8% dos quadros de rastreamento). Com "Nenhum", ele desliga.
+
+**Seu próprio item:** escolha onde ele vai (topo da cabeça, rosto, nuca ou mão) e clique em Enviar PNG. A imagem vira um objeto 3D de blocos, com um pixel por bloco. Use PNG com fundo transparente, de até 32 × 32 pixels e 16 KB. Imagens maiores que 16 pixels são reduzidas pela metade. Cabem até 20 PNGs.
+
+**Ajuste fino** move, gira e muda o tamanho de qualquer item ligado. **Voltar ao padrão** desfaz o ajuste daquele item, e **Apagar este PNG** remove um item enviado por você.
+
+Se o item aparecer com a mão aberta, ou não aparecer com o punho fechado, ajuste em Avançado → Arm & hand tracking → **Closed hand: fist needed**. Subir o valor faz o app aceitar uma mão menos fechada.
 
 ### Adicionar ao Streamlabs Desktop
 
@@ -49,6 +64,7 @@ As configurações, a skin, os rostos pintados e o fundo ficam em `%APPDATA%\Min
 - **"A porta 8417 já está em uso":** outra cópia está aberta. Feche o app pela bandeja (Sair) ou feche o terminal do `npm start`.
 - **O rastreamento está lento num notebook:** em Avançado → Performance → Tracking processor, teste **CPU**. Em placas de vídeo integradas, a CPU costuma rastrear mais rápido que a GPU, que já está ocupada com o jogo.
 - **Piscadas falsas ao olhar para baixo:** calibre de novo olhando reto para a câmera.
+- **O item da mão não aparece:** veja o texto embaixo de Na mão fechada. "Mão fora da câmera" quer dizer que a mão não está na imagem; afaste-se um pouco ou incline a câmera para baixo.
 
 ### Checklist para testar com o seu rosto
 
@@ -58,6 +74,9 @@ Estas coisas só dão para conferir com um rosto e um jogo de verdade:
 - [ ] Olhar para baixo (para o teclado) não fecha os olhos do modelo.
 - [ ] Com o Minecraft em tela cheia, o overlay no Streamlabs continua se mexendo.
 - [ ] Com o app minimizado, o uso da placa de vídeo cai (Gerenciador de Tarefas → Desempenho → GPU).
+- [ ] Com um item de mão escolhido, abrir e fechar a mão de verdade mostra e esconde o item na mão certa, com e sem o espelhamento ligado.
+- [ ] O item da mão e os acessórios da cabeça aparecem no overlay do Streamlabs.
+- [ ] Com um item de mão escolhido, o rastreamento continua suave (o número de fps aparece no aviso "Rastreando" no alto da tela).
 
 ---
 

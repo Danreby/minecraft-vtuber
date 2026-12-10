@@ -16,3 +16,65 @@ test('an empty settings file loads', async () => {
   const { mergeImported } = await import('../src/settings.js');
   assert.doesNotThrow(() => mergeImported({}));
 });
+
+test('settings without items get the item defaults', async () => {
+  const { mergeImported } = await import('../src/settings.js');
+  const s = mergeImported({ tracking: { smoothing: 0.3 } });
+  assert.deepStrictEqual(s.items, { head: [], hand: null, handSide: 'right', adjust: {}, custom: [], handThreshold: 1.3 });
+});
+
+const PNG = 'data:image/png;base64,iVBORw0KGgo=';
+
+test('broken item data is cleaned when settings load', async () => {
+  const { mergeImported } = await import('../src/settings.js');
+  const s = mergeImported({ items: {
+    head: ['cartola', 'xyz', 'meu'], hand: 'sumiu', handSide: 'cima',
+    adjust: { cartola: { pos: [1, 2, 3], rot: [0, 0, 0], scale: 2 }, xyz: { scale: 2 } },
+    custom: [
+      { id: 'meu', name: 'Meu', slot: 'topo', png: PNG },
+      { id: 'meu', name: 'Repetido', slot: 'topo', png: PNG },
+      { id: 'mau', name: 'Mau', slot: 'topo', png: 'javascript:alert(1)' },
+      { id: 'sem-encaixe', name: 'X', slot: 'joelho', png: PNG },
+    ],
+  } });
+  assert.deepStrictEqual(s.items.head, ['cartola', 'meu']);
+  assert.strictEqual(s.items.hand, null);
+  assert.strictEqual(s.items.handSide, 'right');
+  assert.deepStrictEqual(Object.keys(s.items.adjust), ['cartola']);
+  assert.deepStrictEqual(s.items.custom.map((c) => c.id), ['meu']);
+});
+
+test('custom items are capped at 20', async () => {
+  const { mergeImported } = await import('../src/settings.js');
+  const custom = Array.from({ length: 25 }, (_, i) => ({ id: `c${i}`, name: `C${i}`, slot: 'mao', png: PNG }));
+  assert.strictEqual(mergeImported({ items: { custom } }).items.custom.length, 20);
+});
+
+test('removeCustom drops the PNG and every reference to it', async () => {
+  const { mergeImported, removeCustom } = await import('../src/settings.js');
+  const s = mergeImported({ items: { head: ['meu', 'coroa'], hand: 'meu', adjust: { meu: { scale: 2 } },
+    custom: [{ id: 'meu', name: 'Meu', slot: 'mao', png: PNG }] } });
+  const it = removeCustom(s.items, 'meu');
+  assert.deepStrictEqual(it.head, ['coroa']);
+  assert.strictEqual(it.hand, null);
+  assert.deepStrictEqual(it.adjust, {});
+  assert.deepStrictEqual(it.custom, []);
+});
+
+test('itemsSignature changes only when the items change', async () => {
+  const { mergeImported, itemsSignature } = await import('../src/settings.js');
+  const a = mergeImported({ items: { head: ['cartola'] } }).items;
+  const b = mergeImported({ items: { head: ['cartola'] } }).items;
+  assert.strictEqual(itemsSignature(a), itemsSignature(b));
+  b.adjust.cartola = { pos: [0, 1, 0], rot: [0, 0, 0], scale: 1 };
+  assert.notStrictEqual(itemsSignature(a), itemsSignature(b));
+  const c = { ...a, handThreshold: 1.5 };
+  assert.strictEqual(itemsSignature(a), itemsSignature(c), 'sensitivity does not change geometry');
+});
+
+test('cleanItems repairs broken fine-tuning values', async () => {
+  const { cleanItems } = await import('../src/settings.js');
+  const it = cleanItems({ head: ['cartola', 'oculos'], adjust: { cartola: { pos: null, rot: [1], scale: 'x' }, oculos: { pos: [1, 2, 3], rot: [0, 0, 0], scale: 99 } } });
+  assert.deepStrictEqual(it.adjust.cartola, { pos: [0, 0, 0], rot: [1, 0, 0], scale: 1 });
+  assert.strictEqual(it.adjust.oculos.scale, 5);
+});

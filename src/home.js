@@ -2,6 +2,7 @@
 // The full lil-gui panel is still there behind "Avançado". Never shown on /overlay.
 import { FaceTracker } from './tracking.js';
 import { Mic } from './audio.js';
+import { ITEMS_HTML, mountItems } from './home-items.js';
 
 /** Performance tiers: what each choice in the footer sets. */
 export const PERF_TIERS = {
@@ -79,6 +80,7 @@ export function buildHome(app) {
         <input id="home-mic-sens" type="range" min="0" max="1" step="0.01">
       </div>
     </section>
+${ITEMS_HTML}
 
     <section class="home-step" data-step="obs">
       <div class="home-step-head"><h2 translate="no">Streamlabs</h2><span class="home-state" id="home-obs-state"></span></div>
@@ -115,6 +117,7 @@ export function buildHome(app) {
   // The webcam preview and the mouth meter live inside their steps here.
   $('home-preview-slot').appendChild(document.getElementById('preview'));
   $('home-meter-slot').appendChild(document.getElementById('mic'));
+  const itemsStep = mountItems(app, root);
 
   // ---- Skin
   const username = $('home-username');
@@ -248,6 +251,7 @@ export function buildHome(app) {
   }
 
   function refresh() {
+    itemsStep.refresh();
     drawFace();
     const custom = !!(app.skin && localStorage.getItem('mcvt.skin.v1'));
     setState('home-skin-state', custom ? 'ok' : 'off', custom ? 'Carregada' : 'Skin padrão');

@@ -98,3 +98,44 @@ body.overlay-mode #home { display: none !important; }
 @media (prefers-reduced-motion: reduce) {
   #home button { transition: none; }
 }
+
+/* ---- Itens */
+.home-label { font-size: 12px; color: var(--text-2); }
+.home-items { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+#home button.home-item {
+  height: auto; padding: 8px 4px 6px; display: grid; justify-items: center; gap: 5px;
+  background: var(--field); border-color: var(--line); white-space: normal;
+}
+#home button.home-item:hover { background: var(--widget); }
+#home button.home-item[aria-pressed="true"] { background: var(--teal-deep); border-color: var(--teal); }
+.home-item canvas, .home-item img {
+  width: 32px; height: 32px; padding: 3px; box-sizing: content-box; object-fit: contain; image-rendering: pixelated;
+  background: rgba(255, 255, 255, .13); border-radius: 4px;   /* dark items stay visible */
+}
+.home-item span {
+  font-size: 11px; line-height: 1.2; color: var(--text-2); max-width: 100%; text-align: center;
+  min-height: 2.4em; text-wrap: balance; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.home-item[aria-pressed="true"] span { color: #e9fffa; }
+.home-hand-state { justify-self: start; }
+.home-inline > select { flex: 1; min-width: 0; }
+.home-note.err { color: #ff9aa4; }
+
+.home-adjust { border: 1px solid var(--line); border-radius: 6px; background: var(--field); }
+.home-adjust > summary {
+  cursor: pointer; padding: 7px 10px; font-size: 12.5px; color: var(--text-2);
+  list-style: none; display: flex; align-items: center; justify-content: space-between;
+}
+.home-adjust > summary::-webkit-details-marker { display: none; }
+.home-adjust > summary::after {
+  content: ''; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg) translateY(-2px); transition: transform .15s;
+}
+.home-adjust[open] > summary::after { transform: rotate(-135deg) translateY(-1px); }
+.home-adjust > summary:hover { color: var(--text); }
+.home-adjust-body { display: grid; gap: 10px; padding: 4px 10px 10px; }
+.home-sliders { display: grid; gap: 6px; }
+.home-slider label output { color: var(--text-3); font-variant-numeric: tabular-nums; font-size: 11px; }
+#home input[type="range"]:disabled { opacity: .4; }
+@media (prefers-reduced-motion: reduce) { .home-adjust > summary::after { transition: none; } }
