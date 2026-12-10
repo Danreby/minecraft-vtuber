@@ -83,6 +83,12 @@ export const DEFAULTS = () => ({
     stability: 0.7,          // One Euro on the arm landmarks, like tracking.stability
     response: 0.3,
     minVisibility: 0.6,      // below this an arm counts as out of view -> idle pose
+  },  
+  legs: {
+    enabled: false,
+    quality: 'lite',
+    smoothing: 0.55,
+    minVisibility: 0.6,
   },
   obs: {
     transparent: true,       // OBS overlay ignores the background and shows only the model

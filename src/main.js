@@ -8,6 +8,8 @@ import { buildGui } from './ui.js';
 import { buildHome } from './home.js';
 import { ItemRig } from './items/rig.js';
 import { HandTracker } from './hands.js';
+import { LegFilter } from './legs.js';
+import { TorsoFilter } from './torso.js';
 import { capFrame } from './frame-cap.js';
 import { Mic, MouthGate, FaceMouthGate } from './audio.js';
 import { FaceEditor } from './editor.js';
@@ -54,6 +56,8 @@ class App {
     this.tracker.onEnded = () => this.reconnectCamera();
     this.filter = new PoseFilter();
     this.armFilter = new ArmFilter();
+    this.legFilter = new LegFilter();
+    this.torsoFilter = new TorsoFilter();
     this.mic = new Mic();
     this.gate = new MouthGate();
     this.faceGate = new FaceMouthGate();
@@ -230,6 +234,8 @@ class App {
     this.freshTrack = false;
     let pose = this.filter.update(this.tracker.running ? this.tracker.raw : null, this.settings, dt, now, this.tracker.seq);
     pose.arms = this.armFilter.update(this.tracker.running ? this.tracker.poseImage : null, this.tracker.poseWorld, this.settings, dt);
+    pose.legs = this.legFilter.update(this.tracker.running ? this.tracker.poseImage : null, this.tracker.poseWorld, this.settings, dt);
+    pose.torso = this.torsoFilter.update(this.tracker.running ? this.tracker.poseImage : null, this.tracker.poseWorld, this.settings, dt);
     if (this.tracker.running) {
       const seen = !!this.tracker.raw;
       const armsTxt = this.settings.arms.enabled
@@ -284,6 +290,8 @@ class App {
     const p = (this._rp ||= {
       headYaw: 0, headPitch: 0, headRoll: 0, lean: 0, blinkL: false, blinkR: false, mouthLevel: 0, talk: 0, t: 0,
       arms: { left: { q: new THREE.Quaternion(), qe: new THREE.Quaternion(), w: 0, seen: false }, right: { q: new THREE.Quaternion(), qe: new THREE.Quaternion(), w: 0, seen: false } },
+      legs: { left: { q: new THREE.Quaternion(), qk: new THREE.Quaternion(), w: 0, seen: false }, right: { q: new THREE.Quaternion(), qk: new THREE.Quaternion(), w: 0, seen: false } },
+      torso: { q: new THREE.Quaternion(), w: 0, seen: false },
     });
     p.t += dt;
     if (r) {
@@ -295,6 +303,13 @@ class App {
         if (!src) { dst.w = 0; continue; }
         dst.q.fromArray(src.q); dst.qe.fromArray(src.qe); dst.w = src.w; dst.seen = src.seen;
       }
+      for (const side of ['left', 'right']) {
+        const src = r.legs?.[side], dst = p.legs[side];
+        if (!src) { dst.w = 0; continue; }
+        dst.q.fromArray(src.q); dst.qk.fromArray(src.qk); dst.w = src.w; dst.seen = src.seen;
+      }
+      if (r.torso?.q) { p.torso.q.fromArray(r.torso.q); p.torso.w = r.torso.w ?? 0; p.torso.seen = !!r.torso.seen; }
+      else { p.torso.w = 0; p.torso.seen = false; }
     }
     this.avatar.update(p, this.settings);
     this.avatar.updateNametag(this.stage.camera, this.settings);
@@ -533,6 +548,8 @@ class App {
     this.tracker.stop();
     this.filter.reset();
     this.armFilter.reset();
+    this.legFilter.reset();
+    this.torsoFilter.reset();
     this.settings.tracking.autoStart = false; this.save();
     this.camButton.name('▶ Start webcam');
     this.applyScene();
@@ -602,17 +619,21 @@ class App {
     if (label !== this._micLabel) { $('mic-state').textContent = label; this._micLabel = label; }
   }
 
-  /** Load / unload the body tracker to match the arm settings. */
+  /** Load / unload the body tracker to match the arm and leg settings. */
   async applyArms() {
-    const a = this.settings.arms;
+    const a = this.settings.arms, l = this.settings.legs || { enabled: false };
+    const enabled = a.enabled || l.enabled;
+    const quality = a.enabled ? a.quality : (l.quality || 'lite');
     try {
-      if (a.enabled) this.status(`Loading arm tracking (${a.quality})…`, 'warn');
-      await this.tracker.setPose(a.enabled ? a.quality : null);
+      if (enabled) this.status(`Loading body tracking (${quality})…`, 'warn');
+      await this.tracker.setPose(enabled ? quality : null);
       if (!a.enabled) this.armFilter.reset();
-      if (a.enabled && !this.tracker.running) this.status('Pronto. Ligue a câmera na tela Início.', 'warn');
+      if (!l.enabled) this.legFilter.reset();
+      if (!enabled) this.torsoFilter.reset();
+      if (enabled && !this.tracker.running) this.status('Pronto. Ligue a câmera na tela Início.', 'warn');
     } catch (e) {
       console.error(e);
-      this.toast(`Arm tracking failed to load: ${e.message}`, true);
+      this.toast(`Body tracking failed to load: ${e.message}`, true);
     }
   }
 
@@ -622,8 +643,12 @@ class App {
     const t = this.tracker;
     const lost = !t.landmarks;
     drawOverlay($('overlay'), t.video, lost ? t.lastLandmarks : t.landmarks, { style: tr.overlay, lost });
-    if (this.settings.arms.enabled && tr.overlay !== 'off') {
-      drawBody($('overlay'), t.poseImage, { minVisibility: this.settings.arms.minVisibility, arms: pose.arms, mirror: tr.mirror });
+    const armsOn = this.settings.arms.enabled, legsOn = this.settings.legs?.enabled;
+    if ((armsOn || legsOn) && tr.overlay !== 'off') {
+      drawBody($('overlay'), t.poseImage, {
+        minVisibility: Math.min(armsOn ? this.settings.arms.minVisibility : 1, legsOn ? this.settings.legs.minVisibility : 1),
+        arms: armsOn ? pose.arms : null, legs: legsOn ? pose.legs : null, mirror: tr.mirror,
+      });
     }
     const deg = (r) => `${Math.round((r * 180) / Math.PI)}°`;
     const tag = $('preview-tag');
