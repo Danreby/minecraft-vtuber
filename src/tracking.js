@@ -28,7 +28,7 @@ export class FaceTracker {
     this.lastLandmarks = null;
     this.seq = 0;             // increments for every processed video frame
     this._bodyEvery = 1;      // run the body tracker every Nth frame
-    this.faceMs = 0; this.poseMs = 0;   // smoothed cost of each tracker, milliseconds
+    this.faceMs = 0; this.poseMs = 0; this.handsMs = 0;   // smoothed cost of each tracker, milliseconds
     this.poseQuality = null;
     this.poseImage = null;    // latest pose landmarks, normalised image coords (+ visibility)
     this.poseWorld = null;    // latest pose landmarks, metres, hip-centred
@@ -289,10 +289,12 @@ export class FaceTracker {
       poseRan = true;
       poseMs = performance.now() - tFace;
     }
-    let hands = null, handsRan = false;
+    let hands = null, handsRan = false, handsMs = 0;
     if (this.hands && ++this._handTick >= Math.max(3, this._bodyEvery)   /* same rule as the worker */) {
       this._handTick = 0;
+      const th = performance.now();
       const hr = this.hands.detectForVideo(v, ts);
+      handsMs = performance.now() - th;
       hands = (hr.landmarks || []).map((landmarks, i) => ({ landmarks, score: hr.handedness?.[i]?.[0]?.score ?? 0 }));
       handsRan = true;
     }
@@ -301,7 +303,7 @@ export class FaceTracker {
     for (const c of res.faceBlendshapes?.[0]?.categories ?? []) blendshapes[c.categoryName] = c.score;
     this.applyResult({
       face: res.faceLandmarks?.[0] || m ? { matrix: m ? m.data : null, blendshapes, landmarks: res.faceLandmarks?.[0] ?? null } : null,
-      pose, poseRan, faceMs: tFace - ts, poseMs, hands, handsRan,
+      pose, poseRan, faceMs: tFace - ts, poseMs, hands, handsRan, handsMs,
     });
     return true;
   }
@@ -359,8 +361,8 @@ export class FaceTracker {
   }
 
   /** Shared by both modes: turn one tracker result into raw/landmarks/pose fields. */
-  applyResult({ face, pose, poseRan, faceMs, poseMs, hands, handsRan }) {
-    if (handsRan) this.handsImage = hands ?? [];
+  applyResult({ face, pose, poseRan, faceMs, poseMs, hands, handsRan, handsMs }) {
+    if (handsRan) { this.handsImage = hands ?? []; this.handsMs += ((handsMs || 0) - this.handsMs) * 0.1; }
     const now = performance.now();
     this.faceMs += (faceMs - this.faceMs) * 0.1;
     if (poseRan) {

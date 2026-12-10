@@ -268,6 +268,7 @@ class App {
   frame() {
     const now = performance.now();
     if (this.overlay) return this.overlayFrame(now);
+    this.frameStart = now;
     const mode = this.renderMode;
     if (mode === 'off') return;   // the ticker tracks; nobody can see this window
     // Tracking runs every display frame, so no webcam frames are missed even when drawing is capped.
@@ -281,6 +282,8 @@ class App {
     this.avatar.update(pose, this.settings);
     this.avatar.updateNametag(this.stage.camera, this.settings);
     this.stage.render();
+    // Main-thread cost of a drawn frame (tracking poll + filters + model + render calls), smoothed.
+    this.frameMs = (this.frameMs ?? 0) + (performance.now() - this.frameStart - (this.frameMs ?? 0)) * 0.1;
     this.countFps(now);
   }
 
@@ -328,13 +331,14 @@ class App {
     if (!this.settings.perf.showFps) { el.style.display = 'none'; return; }
     el.style.display = 'block';
     const t = this.tracker, cam = t.cameraInfo;
-    const parts = [`Render <b>${this.renderFps.toFixed(0)}</b> fps`];
+    const parts = [`Desenho <b>${this.renderFps.toFixed(0)}</b> fps`, `Quadro ${(this.frameMs ?? 0).toFixed(1)} ms`];
     if (t.running) {
-      parts.push(`Tracking <b>${t.fps.toFixed(0)}</b> fps`);
-      if (cam) parts.push(`Webcam ${cam.width}×${cam.height} @ ${Math.round(cam.fps)}`);
-      parts.push(`Face ${t.faceMs.toFixed(1)} ms` + (t.bodyOn ? ` · Body ${t.poseMs.toFixed(1)} ms` : ''));
-      parts.push(`Modo ${t.mode === 'worker' ? 'worker' : 'principal'} · Descartados ${t.dropped.toFixed(0)}/s`);
+      parts.push(`Rastreio <b>${t.fps.toFixed(0)}</b> fps`);
+      if (cam) parts.push(`Webcam ${cam.width}×${cam.height} a ${Math.round(cam.fps)}`);
+      parts.push(`Rosto ${t.faceMs.toFixed(1)} ms` + (t.bodyOn ? ` · Corpo ${t.poseMs.toFixed(1)} ms` : '') + (t.handsOn ? ` · Mãos ${t.handsMs.toFixed(1)} ms` : ''));
+      parts.push(`${t.mode === 'worker' ? 'Em segundo plano' : 'Na janela principal'} (${t.delegate || 'GPU'}) · Descartados ${t.dropped.toFixed(0)}/s`);
     }
+    if (this.overlays) parts.push(`Overlays ${this.overlays}`);
     el.innerHTML = parts.join('<span class="sep">|</span>');
   }
 

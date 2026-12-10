@@ -82,7 +82,7 @@ async function setHands(model) {
 
 function detect({ seq, ts, bitmap }) {
   const t0 = performance.now();
-  let out = null, poseOut = null, poseRan = false, poseMs = 0, handsOut = null, handsRan = false;
+  let out = null, poseOut = null, poseRan = false, poseMs = 0, handsOut = null, handsRan = false, handsMs = 0;
   try {
     const r = face.detectForVideo(bitmap, ts);
     const m = r.facialTransformationMatrixes?.[0];
@@ -101,11 +101,13 @@ function detect({ seq, ts, bitmap }) {
     }
     if (hands && ++handTick >= handEvery()) {
       handTick = 0;
+      const th = performance.now();
       const hr = hands.detectForVideo(bitmap, ts);
+      handsMs = performance.now() - th;
       handsOut = (hr.landmarks || []).map((landmarks, i) => ({ landmarks, score: hr.handedness?.[i]?.[0]?.score ?? 0 }));
       handsRan = true;
     }
-    postMessage({ type: 'result', seq, ts, face: out, pose: poseOut, poseRan, faceMs: t1 - t0, poseMs, hands: handsOut, handsRan });
+    postMessage({ type: 'result', seq, ts, face: out, pose: poseOut, poseRan, faceMs: t1 - t0, poseMs, hands: handsOut, handsRan, handsMs });
   } catch (e) {
     postMessage({ type: 'result', seq, ts, face: null, pose: null, poseRan: false, faceMs: 0, poseMs: 0, error: String(e) });
   } finally {

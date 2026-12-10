@@ -109,6 +109,7 @@ ${ITEMS_HTML}
         </select>
       </div>
       <button type="button" id="home-advanced" aria-pressed="false" aria-controls="advanced-panel">Avançado</button>
+      <label class="home-check"><input type="checkbox" id="home-perf-numbers"> Mostrar números de desempenho</label>
     </footer>`;
   document.body.appendChild(root);
   document.body.classList.add('has-home');
@@ -178,6 +179,7 @@ ${ITEMS_HTML}
   const tier = $('home-tier');
   tier.addEventListener('change', () => applyTier(tier.value));
   $('home-advanced').addEventListener('click', () => app.showAdvanced(!app.advancedVisible));
+  $('home-perf-numbers').addEventListener('change', (e) => { s.perf.showFps = e.target.checked; app.applyPerf(); app.save(); app.refreshGui?.(); });
 
   function bindRange(input, get, set) {
     input.value = get();
@@ -275,6 +277,7 @@ ${ITEMS_HTML}
     tier.value = PERF_TIERS[s.perf.tier] ? s.perf.tier : 'custom';
     for (const r of root.querySelectorAll('input[type=range]')) r._sync?.();
     $('home-advanced').setAttribute('aria-pressed', String(!!app.advancedVisible));
+    $('home-perf-numbers').checked = !!s.perf.showFps;
   }
 
   listDevices();
