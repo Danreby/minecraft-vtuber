@@ -17,6 +17,11 @@ const IDX = {
   left:  { shoulder: 11, elbow: 13, wrist: 15, pinky: 17, index: 19, thumb: 21 },
   right: { shoulder: 12, elbow: 14, wrist: 16, pinky: 18, index: 20, thumb: 22 },
 };
+/** Which of the person's arms drives this side of the model. Mirroring swaps them. */
+export function personSideFor(modelSide, mirror) {
+  return mirror ? (modelSide === 'left' ? 'right' : 'left') : modelSide;
+}
+
 const DOWN = new THREE.Vector3(0, -1, 0);
 const FORWARD = new THREE.Vector3(0, 0, 1);   // front of the arm block / knuckle line of a resting hand
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
@@ -88,7 +93,7 @@ export class ArmFilter {
     for (const side of ['left', 'right']) {
       const arm = this.arms[side];
       const offset = side === 'left' ? offsetDeg : -offsetDeg;   // mirrored, so one setting fixes both hands
-      const src = IDX[mirror ? (side === 'left' ? 'right' : 'left') : side];
+      const src = IDX[personSideFor(side, mirror)];
       const needEnd = elbows ? src.wrist : (s.aim === 'elbow' ? src.elbow : src.wrist);
       arm.seen = !!(world && image && s.enabled &&
         Math.min(vis(src.shoulder), vis(src.elbow), vis(needEnd)) >= s.minVisibility && inFrame(needEnd));
