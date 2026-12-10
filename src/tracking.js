@@ -119,7 +119,7 @@ export class FaceTracker {
     this.poseImage = this.poseWorld = null;
     const model = !quality ? null : (await exists(POSE_LOCAL(quality))) ? POSE_LOCAL(quality) : POSE_REMOTE(quality);
     if (this.mode === 'worker') {
-      this._loadingModel = true;   // cleared by 'poseReady'; see setHands
+      this._loadingModel = performance.now();   // cleared by 'poseReady'; see setHands
       this.worker.postMessage({ type: 'pose', model: model && new URL(model, location.href).href });
       return;
     }
@@ -149,7 +149,7 @@ export class FaceTracker {
     const model = !on ? null : (await exists(HAND_LOCAL)) ? HAND_LOCAL : HAND_REMOTE;
     if (this.mode === 'worker') {
       // Loading a model stalls the worker for a few seconds: don't count that as a dead worker.
-      this._loadingModel = true;
+      this._loadingModel = performance.now();
       this.worker.postMessage({ type: 'hands', model: model && new URL(model, location.href).href });
       return;   // handsOn follows the worker's 'handsReady'
     }
@@ -248,8 +248,11 @@ export class FaceTracker {
       // Watchdog: a frame lost in the worker (camera unplugged mid-frame, GPU hiccup) must not stall tracking.
       // The first frames are slow while the GPU compiles shaders: only count lost frames once the
       // worker has answered, but give up if it never answers at all within 15 s.
-      if (!this._answered && this._firstSentAt && !this._loadingModel && now - this._firstSentAt > 15000) { this._strikes = 2; this.workerStrike(); return false; }
-      if (this._busy && now - this._busySince > 1000) { this._busy = false; this._drops++; if (this._answered && !this._loadingModel) this.workerStrike(); if (this.mode !== 'worker') return false; }
+      // A model load pauses the watchdog, but never for more than 60 s: a worker that hangs while
+      // loading must still fall back to the main thread.
+      const loading = this._loadingModel && now - this._loadingModel < 60000;
+      if (!this._answered && this._firstSentAt && !loading && now - this._firstSentAt > 15000) { this._strikes = 2; this.workerStrike(); return false; }
+      if (this._busy && now - this._busySince > 1000) { this._busy = false; this._drops++; if (this._answered && !loading) this.workerStrike(); if (this.mode !== 'worker') return false; }
       if (v.readyState >= 2 && this.takeNewFrame()) {
         // Busy: remember that a newer frame is waiting (it's sent as soon as the worker is
         // free). A frame that was already waiting is superseded, i.e. dropped.

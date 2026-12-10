@@ -8,17 +8,21 @@ after(async () => { await b?.close(); });
 
 async function startCamera(page) {
   await page.waitForFunction(() => window.app?.tracker, null, { timeout: 30000 });
-  for (let i = 0; i < 3 && !(await page.evaluate(() => app.tracker.running)); i++) {
-    await page.waitForTimeout(3000);
+  // Chrome's fake camera sometimes answers "Requested device not found": retry until frames arrive.
+  for (let i = 0; i < 8; i++) {
+    const ok = await page.waitForFunction(() => app.tracker.running && app.tracker.seq > 5, null, { timeout: 12000 }).then(() => true, () => false);
+    if (ok) return;
     if (!(await page.evaluate(() => app.tracker.running))) await page.evaluate(() => app.startCamera()).catch(() => {});
   }
-  await page.waitForFunction(() => app.tracker.seq > 5, null, { timeout: 90000 }).catch(async (e) => { console.log('tracker state on timeout:', await page.evaluate(() => JSON.stringify({ running: app.tracker.running, mode: app.tracker.mode, seq: app.tracker.seq, status: document.getElementById('status')?.textContent, rs: app.tracker.video.readyState }))); throw e; });
+  const state = await page.evaluate(() => JSON.stringify({ running: app.tracker.running, mode: app.tracker.mode, seq: app.tracker.seq, status: document.getElementById('status')?.textContent }));
+  throw new Error(`tracking never started: ${state}`);
 }
 
 for (const query of ['?autostart', '?autostart&noworker']) {
-  test(`hand model follows the hand item (${query})`, async () => {
+  test(`hand model follows the hand item (${query})`, async (t) => {
     b ||= await launch();
     const page = await b.context.newPage();
+    t.after(() => page.close().catch(() => {}));   // a failed test must not keep holding the camera
     await page.goto(`${b.base}/${query}`);
     await startCamera(page);
     // Settings live on the server between pages: start from no hand item.
@@ -30,6 +34,5 @@ for (const query of ['?autostart', '?autostart&noworker']) {
     await page.waitForFunction(() => Array.isArray(app.tracker.handsImage), null, { timeout: 15000 });
     await page.evaluate(() => { app.settings.items.hand = null; return app.applyItems(); });
     await page.waitForFunction(() => app.tracker.handsOn === false, null, { timeout: 10000 });
-    await page.close();
   });
 }
