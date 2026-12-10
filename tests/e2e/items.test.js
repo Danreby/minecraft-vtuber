@@ -41,12 +41,19 @@ test('the hand item stays on the hand after the model is rebuilt', async () => {
 test('the item shows only in the chosen hand, and only while it is closed', async () => {
   const vis = () => control.evaluate(() => ({ left: __mcvt.rig.nodes.hand.left.visible, right: __mcvt.rig.nodes.hand.right.visible }));
   assert.deepStrictEqual(await vis(), { left: false, right: false });
-  await control.evaluate(() => __mcvt.rig.setHand('left', true));
+  await control.evaluate(() => __mcvt.setHand('left', true));
   assert.deepStrictEqual(await vis(), { left: false, right: false }, 'left hand is not the chosen one');
-  await control.evaluate(() => __mcvt.rig.setHand('right', true));
+  await control.evaluate(() => __mcvt.setHand('right', true));
   assert.deepStrictEqual(await vis(), { left: false, right: true });
-  await control.evaluate(() => __mcvt.rig.setHand('right', false));
+  await control.evaluate(() => __mcvt.setHand('right', false));
   assert.deepStrictEqual(await vis(), { left: false, right: false });
+});
+
+test('the closed hand reaches the overlay', async () => {
+  await control.evaluate(() => __mcvt.setHand('right', true));
+  await overlay.waitForFunction(() => __mcvt.rig.nodes.hand.right?.visible === true, null, { timeout: 5000 });
+  await control.evaluate(() => __mcvt.setHand('right', false));
+  await overlay.waitForFunction(() => __mcvt.rig.nodes.hand.right?.visible === false, null, { timeout: 5000 });
 });
 
 test('choosing no hand item removes the hand nodes', async () => {

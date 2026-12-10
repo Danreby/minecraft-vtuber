@@ -1,5 +1,5 @@
 // Webcam + MediaPipe Face Landmarker -> raw head pose & expression values.
-import { FaceLandmarker, PoseLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
+import { FaceLandmarker, PoseLandmarker, HandLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
 import * as THREE from 'three';
 import { OneEuro, stabilityToMinCutoff, responseToBeta } from './filters.js';
 import { BlinkDetector } from './blink.js';
@@ -9,6 +9,8 @@ const LOCAL_MODEL = '/models/face_landmarker.task';
 const REMOTE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const POSE_LOCAL = (q) => `/models/pose_landmarker_${q}.task`;
 const POSE_REMOTE = (q) => `https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_${q}/float16/1/pose_landmarker_${q}.task`;
+const HAND_LOCAL = '/models/hand_landmarker.task';
+const HAND_REMOTE = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 const exists = (url) => fetch(url, { method: 'HEAD' }).then((r) => r.ok).catch(() => false);
 
 export class FaceTracker {
@@ -29,6 +31,11 @@ export class FaceTracker {
     this.poseQuality = null;
     this.poseImage = null;    // latest pose landmarks, normalised image coords (+ visibility)
     this.poseWorld = null;    // latest pose landmarks, metres, hip-centred
+    this.handsWanted = false; // a hand item is chosen, so open/closed hands matter
+    this.handsOn = false;     // the hand detector is loaded and running
+    this.handsImage = null;   // latest hands: [{ landmarks (21, image coords), score }], [] = none in view
+    this.hands = null;        // main-thread fallback only: hand landmarker
+    this._handTick = 0;
     this.lastSeen = 0;
     this.fps = 0;
     this.dropped = 0;         // webcam frames skipped per second because the worker was busy
@@ -73,7 +80,7 @@ export class FaceTracker {
       w.onmessage = ({ data }) => {
         if (data.type === 'ready') {
           clearTimeout(timer);
-          this.worker = w; this.mode = 'worker'; this.delegate = data.delegate;
+          this.worker = w; this.mode = 'worker'; this._answered = false; this._firstSentAt = 0; this.delegate = data.delegate;
           w.onerror = (e) => { console.error('Tracking worker error', e); this.workerStrike(); };
           w.onmessage = ({ data: m }) => this.onWorker(m);
           resolve(true);
@@ -112,6 +119,7 @@ export class FaceTracker {
     this.poseImage = this.poseWorld = null;
     const model = !quality ? null : (await exists(POSE_LOCAL(quality))) ? POSE_LOCAL(quality) : POSE_REMOTE(quality);
     if (this.mode === 'worker') {
+      this._loadingModel = true;   // cleared by 'poseReady'; see setHands
       this.worker.postMessage({ type: 'pose', model: model && new URL(model, location.href).href });
       return;
     }
@@ -130,6 +138,33 @@ export class FaceTracker {
     try { if (this.delegatePref === 'CPU') throw new Error('CPU chosen'); pose = await PoseLandmarker.createFromOptions(this.fileset, opts('GPU')); }
     catch (e) { console.warn('Pose GPU delegate failed, using CPU', e); pose = await PoseLandmarker.createFromOptions(this.fileset, opts('CPU')); }
     if (this.poseQuality === quality) this.pose = pose; else pose.close();   // switched again while loading
+  }
+
+  /** Turn the hand detector on or off (it only runs while a hand item is chosen). */
+  async setHands(on) {
+    on = !!on;
+    if (on === this.handsWanted) return;
+    this.handsWanted = on;
+    this.handsImage = null;
+    const model = !on ? null : (await exists(HAND_LOCAL)) ? HAND_LOCAL : HAND_REMOTE;
+    if (this.mode === 'worker') {
+      // Loading a model stalls the worker for a few seconds: don't count that as a dead worker.
+      this._loadingModel = true;
+      this.worker.postMessage({ type: 'hands', model: model && new URL(model, location.href).href });
+      return;   // handsOn follows the worker's 'handsReady'
+    }
+    this.hands?.close();
+    this.hands = null;
+    this.handsOn = false;
+    if (!on || this.mode !== 'main') return;
+    const opts = (delegate) => ({
+      baseOptions: { modelAssetPath: model, delegate }, runningMode: 'VIDEO', numHands: 2,
+      minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5,
+    });
+    let h;
+    try { if (this.delegatePref === 'CPU') throw new Error('CPU chosen'); h = await HandLandmarker.createFromOptions(this.fileset, opts('GPU')); }
+    catch (e) { console.warn('Hand GPU delegate failed, using CPU', e); h = await HandLandmarker.createFromOptions(this.fileset, opts('CPU')); }
+    if (this.handsWanted && this.mode === 'main') { this.hands = h; this.handsOn = true; } else h.close();
   }
 
   /** opts: { fps: 30 | 60, res: '480p' | '720p' } */
@@ -169,6 +204,7 @@ export class FaceTracker {
     this.raw = null;
     this.landmarks = this.lastLandmarks = null;
     this.poseImage = this.poseWorld = null;
+    this.handsImage = null;
     this._gen++;               // results still in flight belong to the old stream
     this._busy = false; this._pending = false; this._result = null;
   }
@@ -210,7 +246,10 @@ export class FaceTracker {
       if (!this.worker || !this.stream) return false;
       const now = performance.now();
       // Watchdog: a frame lost in the worker (camera unplugged mid-frame, GPU hiccup) must not stall tracking.
-      if (this._busy && now - this._busySince > 1000) { this._busy = false; this._drops++; this.workerStrike(); if (this.mode !== 'worker') return false; }
+      // The first frames are slow while the GPU compiles shaders: only count lost frames once the
+      // worker has answered, but give up if it never answers at all within 15 s.
+      if (!this._answered && this._firstSentAt && !this._loadingModel && now - this._firstSentAt > 15000) { this._strikes = 2; this.workerStrike(); return false; }
+      if (this._busy && now - this._busySince > 1000) { this._busy = false; this._drops++; if (this._answered && !this._loadingModel) this.workerStrike(); if (this.mode !== 'worker') return false; }
       if (v.readyState >= 2 && this.takeNewFrame()) {
         // Busy: remember that a newer frame is waiting (it's sent as soon as the worker is
         // free). A frame that was already waiting is superseded, i.e. dropped.
@@ -238,12 +277,19 @@ export class FaceTracker {
       poseRan = true;
       poseMs = performance.now() - tFace;
     }
+    let hands = null, handsRan = false;
+    if (this.hands && ++this._handTick >= Math.max(3, this._bodyEvery)   /* same rule as the worker */) {
+      this._handTick = 0;
+      const hr = this.hands.detectForVideo(v, ts);
+      hands = (hr.landmarks || []).map((landmarks, i) => ({ landmarks, score: hr.handedness?.[i]?.[0]?.score ?? 0 }));
+      handsRan = true;
+    }
     const m = res.facialTransformationMatrixes?.[0];
     const blendshapes = {};
     for (const c of res.faceBlendshapes?.[0]?.categories ?? []) blendshapes[c.categoryName] = c.score;
     this.applyResult({
       face: res.faceLandmarks?.[0] || m ? { matrix: m ? m.data : null, blendshapes, landmarks: res.faceLandmarks?.[0] ?? null } : null,
-      pose, poseRan, faceMs: tFace - ts, poseMs,
+      pose, poseRan, faceMs: tFace - ts, poseMs, hands, handsRan,
     });
     return true;
   }
@@ -251,6 +297,7 @@ export class FaceTracker {
   sendFrame(now) {
     const gen = this._gen, seq = this.seq + 1;
     this._busy = true; this._busySince = now;
+    if (!this._firstSentAt) this._firstSentAt = now;   // the 15 s 'never answered' limit counts from here
     createImageBitmap(this.video).then((bitmap) => {
       if (gen !== this._gen || !this.worker) { bitmap.close(); this._busy = false; return; }
       this.worker.postMessage({ type: 'frame', seq, ts: now, bitmap, gen }, [bitmap]);
@@ -258,10 +305,12 @@ export class FaceTracker {
   }
 
   onWorker(m) {
+    if (m.type === 'poseReady') { this._loadingModel = false; this._busySince = performance.now(); return; }
+    if (m.type === 'handsReady') { this.handsOn = m.on && this.handsWanted; this._loadingModel = false; this._busySince = performance.now(); return; }
     if (m.type !== 'result') return;
     this._busy = false;
     if (m.error) { console.warn('Tracking worker:', m.error); this.workerStrike(); if (this.mode !== 'worker') return; }
-    else this._strikes = 0;
+    else { this._strikes = 0; this._answered = true; }
     if (!this.stream) return;
     this._result = m;          // applied on the next poll(), on the main loop's schedule
     // Keep the worker busy: if a newer webcam frame came in meanwhile, send it right away.
@@ -279,8 +328,11 @@ export class FaceTracker {
     this.raw = null;              // don't keep showing a stale face as "tracking"
     const quality = this.poseQuality;
     this.poseQuality = null;
+    this.handsOn = false;
     this.initMain(this._faceModel)
       .then(() => this.setPose(quality))
+      // Read the wish now: a hand item may have been chosen while the main thread was loading.
+      .then(() => { const want = this.handsWanted; this.handsWanted = false; return this.setHands(want); })
       .then(() => this.onWorkerLost?.())
       .catch((e) => console.error('Main-thread tracking failed too', e));
   }
@@ -295,7 +347,8 @@ export class FaceTracker {
   }
 
   /** Shared by both modes: turn one tracker result into raw/landmarks/pose fields. */
-  applyResult({ face, pose, poseRan, faceMs, poseMs }) {
+  applyResult({ face, pose, poseRan, faceMs, poseMs, hands, handsRan }) {
+    if (handsRan) this.handsImage = hands ?? [];
     const now = performance.now();
     this.faceMs += (faceMs - this.faceMs) * 0.1;
     if (poseRan) {

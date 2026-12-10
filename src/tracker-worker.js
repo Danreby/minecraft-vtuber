@@ -3,17 +3,19 @@
 // raw results back. See FaceTracker in tracking.js for the other side.
 //
 //   -> { type: 'init', wasm, faceModel, poseModel, bodyEvery, delegate }   <- { type: 'ready', delegate } | { type: 'error', message }
-//   -> { type: 'pose', model }   (null switches body tracking off)
+//   -> { type: 'pose', model }   (null switches body tracking off)   <- { type: 'poseReady' }
 //   -> { type: 'bodyEvery', n }
+//   -> { type: 'hands', model }  (null switches hand tracking off)   <- { type: 'handsReady', on }
 //   -> { type: 'frame', seq, ts, bitmap }
-//   <- { type: 'result', seq, ts, face, pose, poseRan, faceMs, poseMs }
+//   <- { type: 'result', seq, ts, face, pose, poseRan, faceMs, poseMs, hands, handsRan }
 //
 // Workers don't see the page's import map, so the bundle is imported by path.
-import { FaceLandmarker, PoseLandmarker, FilesetResolver } from '/node_modules/@mediapipe/tasks-vision/vision_bundle.mjs';
+import { FaceLandmarker, PoseLandmarker, HandLandmarker, FilesetResolver } from '/node_modules/@mediapipe/tasks-vision/vision_bundle.mjs';
 
 let fileset = null, face = null, pose = null, poseModel = null, bodyEvery = 1, tick = 0, delegate = 'GPU';
 let prefer = 'auto';   // 'auto' (GPU, CPU if that fails) | 'GPU' | 'CPU'
 let poseLoading = Promise.resolve();
+let hands = null, handsModel = null, handTick = 0, handsLoading = Promise.resolve();
 
 const faceOpts = (path, d) => ({
   baseOptions: { modelAssetPath: path, delegate: d },
@@ -33,6 +35,19 @@ const poseOpts = (path, d) => ({
   minPosePresenceConfidence: 0.5,
   minTrackingConfidence: 0.5,
 });
+
+const handOpts = (path, d) => ({
+  baseOptions: { modelAssetPath: path, delegate: d },
+  runningMode: 'VIDEO',
+  numHands: 2,
+  minHandDetectionConfidence: 0.5,
+  minHandPresenceConfidence: 0.5,
+  minTrackingConfidence: 0.5,
+});
+// Hands run every Nth frame, never more often than every 3rd (measured: every 2nd cost 17% of the
+// tracking rate on CPU). At 30 fps that is 10 checks a second; the 400 ms hold covers the gaps.
+const HAND_EVERY_MIN = 3;
+const handEvery = () => Math.max(HAND_EVERY_MIN, bodyEvery);
 
 // The ES-module wasm loader sets self.ModuleFactory once, and MediaPipe clears it after
 // creating a task. A second task would re-import the (cached) module, which doesn't run
@@ -54,9 +69,20 @@ async function setPose(model) {
   if (poseModel === model) pose = p; else p.close();   // switched again while loading
 }
 
+async function setHands(model) {
+  handsModel = model;
+  hands?.close();
+  hands = null;
+  if (model) {
+    const [h] = await create(HandLandmarker, handOpts, model);
+    if (handsModel === model) hands = h; else h.close();
+  }
+  postMessage({ type: 'handsReady', on: !!hands });
+}
+
 function detect({ seq, ts, bitmap }) {
   const t0 = performance.now();
-  let out = null, poseOut = null, poseRan = false, poseMs = 0;
+  let out = null, poseOut = null, poseRan = false, poseMs = 0, handsOut = null, handsRan = false;
   try {
     const r = face.detectForVideo(bitmap, ts);
     const m = r.facialTransformationMatrixes?.[0];
@@ -73,7 +99,13 @@ function detect({ seq, ts, bitmap }) {
       poseRan = true;
       poseMs = performance.now() - t1;
     }
-    postMessage({ type: 'result', seq, ts, face: out, pose: poseOut, poseRan, faceMs: t1 - t0, poseMs });
+    if (hands && ++handTick >= handEvery()) {
+      handTick = 0;
+      const hr = hands.detectForVideo(bitmap, ts);
+      handsOut = (hr.landmarks || []).map((landmarks, i) => ({ landmarks, score: hr.handedness?.[i]?.[0]?.score ?? 0 }));
+      handsRan = true;
+    }
+    postMessage({ type: 'result', seq, ts, face: out, pose: poseOut, poseRan, faceMs: t1 - t0, poseMs, hands: handsOut, handsRan });
   } catch (e) {
     postMessage({ type: 'result', seq, ts, face: null, pose: null, poseRan: false, faceMs: 0, poseMs: 0, error: String(e) });
   } finally {
@@ -100,7 +132,10 @@ onmessage = async ({ data: msg }) => {
       }
       break;
     case 'pose':
-      poseLoading = poseLoading.then(() => setPose(msg.model)).catch((e) => console.warn(e));
+      poseLoading = poseLoading.then(() => setPose(msg.model)).catch((e) => console.warn(e)).finally(() => postMessage({ type: 'poseReady' }));
+      break;
+    case 'hands':
+      handsLoading = handsLoading.then(() => setHands(msg.model)).catch((e) => { console.warn(e); postMessage({ type: 'handsReady', on: false }); });
       break;
     case 'bodyEvery':
       bodyEvery = Math.max(1, msg.n | 0);

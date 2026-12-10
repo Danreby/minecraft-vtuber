@@ -7,6 +7,7 @@ import { loadSettings, saveSettings, mergeImported, DEFAULTS } from './settings.
 import { buildGui } from './ui.js';
 import { buildHome } from './home.js';
 import { ItemRig } from './items/rig.js';
+import { HandTracker } from './hands.js';
 import { Mic, MouthGate, FaceMouthGate } from './audio.js';
 import { FaceEditor } from './editor.js';
 import { autoPatches } from './faces.js';
@@ -20,6 +21,7 @@ const $ = (id) => document.getElementById(id);
 // /overlay = the OBS Browser Source: no UI, no webcam, just the model driven by the control page.
 const OVERLAY = location.pathname.startsWith('/overlay') || new URLSearchParams(location.search).has('overlay');
 // ?perfprobe records how long each frame() takes into window.__perf (last 600), for performance checks.
+const NO_HANDS = { left: { closed: false, seen: false }, right: { closed: false, seen: false } };
 const PERF_PROBE = new URLSearchParams(location.search).has('perfprobe');
 if (PERF_PROBE) window.__perf = [];
 
@@ -40,7 +42,11 @@ class App {
     this.stage.scene.add(this.avatar.root);
     this.stage.scene.add(this.avatar.nametag.group);
     this.rig = new ItemRig(this.avatar);
-    if (new URLSearchParams(location.search).has('testhooks')) window.__mcvt = { rig: this.rig };
+    this.handTracker = new HandTracker();
+    this.forcedHand = { left: null, right: null };   // test hook: { closed, until }
+    if (new URLSearchParams(location.search).has('testhooks')) {
+      window.__mcvt = { rig: this.rig, setHand: (side, closed) => { this.forcedHand[side] = { closed, until: performance.now() + 2000 }; this.rig.setHand(side, closed); } };
+    }
     this.tracker = new FaceTracker($('video'));
     this.tracker.onEnded = () => this.reconnectCamera();
     this.filter = new PoseFilter();
@@ -102,7 +108,7 @@ class App {
     // Load the tracking model in the background so the page appears immediately.
     this.tracker.delegatePref = this.settings.perf.delegate;
     this.tracker.onWorkerLost = () => this.toast('O rastreamento travou e foi reiniciado no modo principal', true);
-    this.trackerReady = this.tracker.init().then(() => this.applyArms()).catch((e) => { console.error(e); this.status(`Face tracking failed to load: ${e.message}`, 'err'); throw e; });
+    this.trackerReady = this.tracker.init().then(() => this.applyArms()).then(() => this.tracker.setHands(!!this.settings.items.hand)).catch((e) => { console.error(e); this.status(`Face tracking failed to load: ${e.message}`, 'err'); throw e; });
     // Turn the webcam/mic back on if they were on last time.
     if (this.settings.tracking.autoStart || new URLSearchParams(location.search).has('autostart')) this.startCamera();
     if (this.settings.audio.autoStart) this.startMic();
@@ -222,6 +228,16 @@ class App {
     this.updateMouth(pose, now, dt);
     const forced = this.editor.previewState();
     if (forced) pose = { ...pose, blinkR: forced.eyeR, blinkL: forced.eyeL, mouthLevel: forced.mouth, talk: 0 };
+    // Open/closed hands (only while a hand item is chosen) show or hide the hand item.
+    const hands = this.settings.items.hand
+      ? this.handTracker.update(this.tracker.running && this.tracker.handsOn ? this.tracker.handsImage : null, this.tracker.poseImage, this.settings, now / 1000)
+      : NO_HANDS;
+    pose.hands = { left: { ...hands.left }, right: { ...hands.right } };
+    for (const side of ['left', 'right']) {
+      const f = this.forcedHand[side];
+      if (f && now < f.until) pose.hands[side] = { closed: f.closed, seen: true };
+      this.rig.setHand(side, pose.hands[side].closed);
+    }
     // Stream the pose to OBS overlays (at most ~60 times a second).
     if (this.overlays && now - this.lastPoseSent > 15) { this.lastPoseSent = now; this.link.send(packPose(pose)); }
     return (this.pose = pose);
@@ -258,6 +274,8 @@ class App {
     p.t += dt;
     if (r) {
       for (const k of ['headYaw', 'headPitch', 'headRoll', 'lean', 'blinkL', 'blinkR', 'mouthLevel', 'talk']) p[k] = r[k];
+      this.rig.setHand('left', !!r.hands?.left.closed);
+      this.rig.setHand('right', !!r.hands?.right.closed);
       for (const side of ['left', 'right']) {
         const src = r.arms?.[side], dst = p.arms[side];
         if (!src) { dst.w = 0; continue; }
@@ -347,6 +365,11 @@ class App {
   /** Build or update the accessories and hand item from settings.items. */
   async applyItems() {
     await this.rig.apply(this.settings.items);
+    if (!this.overlay) {
+      const on = !!this.settings.items.hand;
+      if (!on) this.handTracker.reset();
+      this.trackerReady?.then(() => this.tracker.setHands(on)).catch(() => {});
+    }
     this.save();
   }
 
