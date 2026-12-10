@@ -8,6 +8,7 @@ import { buildGui } from './ui.js';
 import { buildHome } from './home.js';
 import { ItemRig } from './items/rig.js';
 import { HandTracker } from './hands.js';
+import { capFrame } from './frame-cap.js';
 import { Mic, MouthGate, FaceMouthGate } from './audio.js';
 import { FaceEditor } from './editor.js';
 import { autoPatches } from './faces.js';
@@ -252,9 +253,9 @@ class App {
     const pose = this.trackTick(now);
     const cap = mode === 'slow' ? Math.min(this.settings.perf.maxFps || 10, 10) : this.settings.perf.maxFps;
     if (cap) {
-      const interval = 1000 / cap, elapsed = now - this.lastRender;
-      if (elapsed < interval - 0.5) return;
-      this.lastRender = now - (elapsed % interval);   // keeps an even cadence on 120/144 Hz screens
+      const next = capFrame(now, this.lastRender, 1000 / cap);
+      if (next === null) return;
+      this.lastRender = next;
     }
     this.avatar.update(pose, this.settings);
     this.avatar.updateNametag(this.stage.camera, this.settings);
