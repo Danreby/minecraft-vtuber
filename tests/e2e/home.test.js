@@ -108,6 +108,20 @@ test('a PNG that is too big is refused with a message', async () => {
   assert.strictEqual((await saved()).items.custom.length, 0);
 });
 
+test('a PNG the browser cannot read gets a message, not a silent failure', async () => {
+  await page.evaluate(() => {
+    const real = FileReader.prototype.readAsDataURL;
+    FileReader.prototype.readAsDataURL = function () {
+      FileReader.prototype.readAsDataURL = real;   // only this once
+      setTimeout(() => this.onerror?.(new Event('error')));
+    };
+  });
+  await page.selectOption('#home-png-slot', 'topo');
+  await page.setInputFiles('#home-png-file', { name: 'ilegivel.png', mimeType: 'image/png', buffer: png(16, 16) });
+  await page.waitForFunction(() => /ler esse arquivo/.test(document.getElementById('home-png-note').textContent), null, { timeout: 5000 });
+  assert.strictEqual((await saved()).items.custom.length, 0);
+});
+
 test('a small PNG becomes a new accessory, turned on', async () => {
   await page.selectOption('#home-png-slot', 'topo');
   await page.setInputFiles('#home-png-file', { name: 'chapeu.png', mimeType: 'image/png', buffer: png(16, 16) });

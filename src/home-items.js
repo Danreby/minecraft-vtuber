@@ -155,12 +155,15 @@ export function mountItems(app, root) {
     const bad = checkPngFile(file);
     if (bad === 'tipo') return say('Esse arquivo não é PNG. Salve a imagem como PNG e envie de novo.', true);
     if (bad === 'tamanho') return say('O arquivo passa de 16 KB. Use uma imagem menor, de até 32×32 pixels.', true);
-    const png = await new Promise((resolve, reject) => {
-      const r = new FileReader();
-      r.onload = () => resolve(r.result);
-      r.onerror = () => reject(r.error);
-      r.readAsDataURL(file);
-    });
+    let png;
+    try {
+      png = await new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(r.result);
+        r.onerror = () => reject(r.error);
+        r.readAsDataURL(file);
+      });
+    } catch { return say('Não consegui ler esse arquivo. Tente enviar de novo.', true); }
     try { await decodePng(png); } catch (err) { return say(`${err.message}. Reduza a imagem e envie de novo.`, true); }
     const slot = $('home-png-slot').value;
     const id = `png-${Date.now().toString(36)}`;

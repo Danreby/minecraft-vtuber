@@ -175,11 +175,12 @@ const PNG_URL = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
 export function cleanItems(items) {
   const it = { ...DEFAULTS().items, ...(items && typeof items === 'object' ? items : {}) };
   const seen = new Set(CATALOG.map((c) => c.id));
+  const slotOf = new Map(CATALOG.map((c) => [c.id, c.slot]));
   const custom = [];
   for (const c of Array.isArray(it.custom) ? it.custom : []) {
     if (custom.length >= MAX_CUSTOM) break;
     if (!c || typeof c.id !== 'string' || seen.has(c.id) || !SLOTS.has(c.slot) || typeof c.png !== 'string' || !PNG_URL.test(c.png)) continue;
-    seen.add(c.id);
+    seen.add(c.id); slotOf.set(c.id, c.slot);
     custom.push({ id: c.id, name: String(c.name || c.id).slice(0, 40), slot: c.slot, png: c.png });
   }
   const known = (id) => typeof id === 'string' && seen.has(id);
@@ -192,12 +193,12 @@ export function cleanItems(items) {
   }
   return {
     ...it,
-    head: [...new Set((Array.isArray(it.head) ? it.head : []).filter(known))],
-    hand: known(it.hand) ? it.hand : null,
+    head: [...new Set((Array.isArray(it.head) ? it.head : []).filter((id) => known(id) && slotOf.get(id) !== 'mao'))],
+    hand: known(it.hand) && slotOf.get(it.hand) === 'mao' ? it.hand : null,
     handSide: SIDES.has(it.handSide) ? it.handSide : 'right',
     adjust,
     custom,
-    handThreshold: Number.isFinite(+it.handThreshold) ? +it.handThreshold : 1.3,
+    handThreshold: Math.min(2, Math.max(0.9, num(it.handThreshold, 1.3))),   // the slider's range
   };
 }
 

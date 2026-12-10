@@ -750,7 +750,7 @@ class App {
     const out = { settings: this.settings, skin: this.skin.dataURL, cape: this.cape?.dataURL ?? null };
     // Include an uploaded background if it's a reasonable size.
     if (this.bg.blob && this.bg.blob.size <= 20e6) {
-      out.background = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(this.bg.blob); });
+      out.background = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.onerror = () => r(undefined); fr.readAsDataURL(this.bg.blob); });   // unreadable: export without it
     }
     const blob = new Blob([JSON.stringify(out, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');

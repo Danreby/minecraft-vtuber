@@ -220,6 +220,7 @@ export class FaceTracker {
     this.handsImage = null;
     this._gen++;               // results still in flight belong to the old stream
     this._busy = false; this._pending = false; this._result = null;
+    this._firstSentAt = 0;     // the 15 s "never answered" limit restarts with the next camera
   }
 
   get running() { return !!this.stream; }
