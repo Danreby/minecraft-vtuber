@@ -6,6 +6,7 @@ import { defaultSkin, skinFromFile, skinFromUsername, storeSkin, storedSkin, cle
 import { loadSettings, saveSettings, mergeImported, DEFAULTS } from './settings.js';
 import { buildGui } from './ui.js';
 import { buildHome } from './home.js';
+import { ItemRig } from './items/rig.js';
 import { Mic, MouthGate, FaceMouthGate } from './audio.js';
 import { FaceEditor } from './editor.js';
 import { autoPatches } from './faces.js';
@@ -38,6 +39,8 @@ class App {
     this.avatar = new Avatar();
     this.stage.scene.add(this.avatar.root);
     this.stage.scene.add(this.avatar.nametag.group);
+    this.rig = new ItemRig(this.avatar);
+    if (new URLSearchParams(location.search).has('testhooks')) window.__mcvt = { rig: this.rig };
     this.tracker = new FaceTracker($('video'));
     this.tracker.onEnded = () => this.reconnectCamera();
     this.filter = new PoseFilter();
@@ -63,6 +66,7 @@ class App {
     if (!this.settings.face.patches) this.regenerateFaces(true);
     if (!OVERLAY) this.editor = new FaceEditor(this);
     this.rebuildModel();
+    await this.applyItems();
     this.applyLighting();
     this.applyScene();
     this.stage.setCamera(this.settings.scene.camera || CAMERA_PRESETS.upper);
@@ -138,6 +142,7 @@ class App {
     const camChanged = JSON.stringify(next.scene.camera) !== JSON.stringify(this.settings.scene.camera);
     this.settings = next;
     if (rebuild) this.rebuildModel(); else this.avatar.settings = next;
+    await this.applyItems();
     this.applyLighting(); this.applyScene(); this.applyPerf();
     if (camChanged && next.scene.camera) this.stage.setCamera(next.scene.camera);
   }
@@ -306,6 +311,7 @@ class App {
   // ---------------------------------------------------------------- model / scene
   rebuildModel() {
     this.avatar.build(this.skin, this.settings);
+    this.rig?.reattach();
     this.editor?.refresh();
   }
   /** Re-guess the expression faces from the skin (unless the user has painted their own). */
@@ -338,6 +344,12 @@ class App {
     this.settings.scene.camera = this.stage.getCamera();
     this.save();
   }
+  /** Build or update the accessories and hand item from settings.items. */
+  async applyItems() {
+    await this.rig.apply(this.settings.items);
+    this.save();
+  }
+
   save() {
     if (this.overlay) return;
     saveSettings(this.settings);

@@ -27,8 +27,8 @@ const repeat = (n, layer) => Array.from({ length: n }, () => layer);
 const adj = (pos = [0, 0, 0], rot = [0, 0, 0], scale = 1) => ({ pos, rot, scale });
 
 // Hand items are drawn standing up (handle at the bottom); the default rotation tips
-// them forward out of the fist, since the arm hangs down.
-const HAND = adj([0, 0, 0.5], [90, 0, 0], 1);
+// them forward out of the fist (70°, so they still read from the front while the arm hangs down).
+const HAND = adj([0, 0, 0], [70, 0, 0], 0.8);
 
 export const CATALOG = [
   {
@@ -86,13 +86,13 @@ export const CATALOG = [
     id: 'oculos', name: 'Óculos', slot: 'rosto',
     palette: { k: '#1b1b1f', l: '#a8d8f0' },
     layers: [['kkkk.kkkk'], ['kllkkkllk'], ['kkkk.kkkk']],
-    adjust: adj([0, 0, 0.5]),
+    adjust: adj([0, 0, 1]),
   },
   {
     id: 'oculos-escuros', name: 'Óculos escuros', slot: 'rosto',
     palette: { k: '#1b1b1f', d: '#2c3440' },
     layers: [['.kkk.kkk.'], ['kdddkdddk'], ['kkkkkkkkk']],
-    adjust: adj([0, 0, 0.5]),
+    adjust: adj([0, 0, 1]),
   },
   {
     id: 'aureola', name: 'Auréola', slot: 'topo',
