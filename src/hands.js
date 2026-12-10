@@ -66,10 +66,18 @@ export class HandTracker {
   update(hands, poseImage, settings, t) {
     const opts = { mirror: settings.tracking.mirror, minVisibility: settings.arms.minVisibility };
     const found = { left: null, right: null };
-    for (const h of hands || []) {
-      if (!h?.landmarks?.length) continue;
-      const side = handSide(h.landmarks, poseImage, opts);
-      if (!found[side] || (h.score ?? 0) > (found[side].score ?? 0)) found[side] = h;   // two on one side: keep the surer one
+    const list = (hands || []).filter((h) => h?.landmarks?.length);
+    for (const h of list) {
+      let side = handSide(h.landmarks, poseImage, opts);
+      if (found[side]) {
+        // Both hands matched one side (e.g. only one wrist is visible). Two hands are never on the
+        // same side: the one nearer that side's half of the camera image keeps it.
+        const other = side === 'left' ? 'right' : 'left';
+        const towards = (x) => (personSideFor(side, opts.mirror) === 'left' ? x : -x);   // raw image: person's left is on the right
+        if (towards(centre(h.landmarks).x) > towards(centre(found[side].landmarks).x)) { found[other] = found[side]; found[side] = h; }
+        else side = other;
+      }
+      if (!found[side]) found[side] = h;
     }
     for (const side of ['left', 'right']) {
       const h = found[side];

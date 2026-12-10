@@ -10,6 +10,7 @@ before(async () => {
   b = await launch();
   overlay = await b.context.newPage();
   await overlay.goto(`${b.base}/overlay`);
+  await overlay.waitForFunction(() => window.app?.link, null, { timeout: 30000 });   // the overlay is still starting up
   await overlay.evaluate(() => {
     window.__poses = 0;
     const orig = app.onLink.bind(app);

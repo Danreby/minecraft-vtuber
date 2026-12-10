@@ -169,7 +169,12 @@ export function cleanItems(items) {
   }
   const known = (id) => typeof id === 'string' && seen.has(id);
   const adjust = {};
-  for (const [id, a] of Object.entries(it.adjust && typeof it.adjust === 'object' ? it.adjust : {})) if (known(id) && a && typeof a === 'object') adjust[id] = a;
+  const num = (v, d) => (Number.isFinite(+v) && v !== null && v !== '' ? +v : d);
+  const vec = (v) => [0, 1, 2].map((i) => num(Array.isArray(v) ? v[i] : 0, 0));
+  for (const [id, a] of Object.entries(it.adjust && typeof it.adjust === 'object' ? it.adjust : {})) {
+    if (!known(id) || !a || typeof a !== 'object') continue;
+    adjust[id] = { pos: vec(a.pos), rot: vec(a.rot), scale: Math.min(5, Math.max(0.1, num(a.scale, 1))) };
+  }
   return {
     ...it,
     head: [...new Set((Array.isArray(it.head) ? it.head : []).filter(known))],

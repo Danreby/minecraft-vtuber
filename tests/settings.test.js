@@ -71,3 +71,10 @@ test('itemsSignature changes only when the items change', async () => {
   const c = { ...a, handThreshold: 1.5 };
   assert.strictEqual(itemsSignature(a), itemsSignature(c), 'sensitivity does not change geometry');
 });
+
+test('cleanItems repairs broken fine-tuning values', async () => {
+  const { cleanItems } = await import('../src/settings.js');
+  const it = cleanItems({ head: ['cartola', 'oculos'], adjust: { cartola: { pos: null, rot: [1], scale: 'x' }, oculos: { pos: [1, 2, 3], rot: [0, 0, 0], scale: 99 } } });
+  assert.deepStrictEqual(it.adjust.cartola, { pos: [0, 0, 0], rot: [1, 0, 0], scale: 1 });
+  assert.strictEqual(it.adjust.oculos.scale, 5);
+});

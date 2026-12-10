@@ -75,3 +75,15 @@ test('HandTracker reports each side, closed and seen', async () => {
   r = t.update([{ landmarks: hand(2, 0.8), score: 0.9 }], null, settings, 0.1);
   assert.strictEqual(r[side].closed, false);
 });
+
+test('two hands never share one side when only one wrist is visible', async () => {
+  const { HandTracker } = await load();
+  const t = new HandTracker();
+  const settings = { tracking: { mirror: false }, arms: { minVisibility: 0.5 }, items: { handThreshold: 1.3 } };
+  const pose = [];
+  pose[15] = { x: 0.8, y: 0.5, visibility: 0.9 };   // the person's left wrist, visible
+  pose[16] = { x: 0.2, y: 0.5, visibility: 0.1 };   // the right one, at the edge of the frame
+  const r = t.update([{ landmarks: hand(1, 0.8), score: 0.6 }, { landmarks: hand(2, 0.2), score: 0.9 }], pose, settings, 0);
+  assert.strictEqual(r.left.seen && r.right.seen, true, JSON.stringify(r));
+  assert.strictEqual([r.left.closed, r.right.closed].filter(Boolean).length, 1);
+});

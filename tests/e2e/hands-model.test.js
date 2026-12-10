@@ -36,3 +36,34 @@ for (const query of ['?autostart', '?autostart&noworker']) {
     await page.waitForFunction(() => app.tracker.handsOn === false, null, { timeout: 10000 });
   });
 }
+
+test('choosing a hand item and then "Nenhum" right away leaves the hand detector off', async (t) => {
+  b ||= await launch();
+  const page = await b.context.newPage();
+  t.after(() => page.close().catch(() => {}));
+  await page.goto(`${b.base}/?autostart`);
+  await startCamera(page);
+  await page.evaluate(() => { app.settings.items.hand = null; return app.applyItems(); });
+  await page.waitForFunction(() => app.tracker.handsOn === false, null, { timeout: 10000 });
+  await page.evaluate(() => { app.tracker.setHands(true); app.tracker.setHands(false); });
+  await page.waitForTimeout(8000);   // long enough for the model to load and run if it was sent
+  assert.strictEqual(await page.evaluate(() => app.tracker.handsImage), null);
+});
+
+test('a hand model that fails to load does not stop face tracking (main thread)', async (t) => {
+  b ||= await launch();
+  const setup = await b.context.newPage();
+  await setup.goto(`${b.base}/`);
+  await setup.waitForFunction(() => window.app?.settings, null, { timeout: 30000 });
+  await setup.evaluate(() => { app.settings.items.hand = 'microfone'; app.save(); });
+  await setup.waitForTimeout(800);
+  await setup.close();
+  const page = await b.context.newPage();
+  t.after(() => page.close().catch(() => {}));
+  await page.route('**/hand_landmarker.task', (r) => r.abort());
+  await page.goto(`${b.base}/?autostart&noworker`);
+  await startCamera(page);
+  assert.strictEqual(await page.evaluate(() => app.tracker.handsOn), false);
+  await page.evaluate(() => { app.settings.items.hand = null; app.save(); });   // later tests start without a hand item
+  await page.waitForTimeout(800);
+});
