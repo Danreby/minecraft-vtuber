@@ -31,6 +31,25 @@ const _u = new THREE.Vector3(), _f = new THREE.Vector3(), _a = new THREE.Vector3
 const _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3(), _h = new THREE.Vector3();
 const _m = new THREE.Matrix4();
 const _qU = new THREE.Quaternion(), _qE = new THREE.Quaternion(), _qT = new THREE.Quaternion(), _qW = new THREE.Quaternion();
+const _qB = new THREE.Quaternion(), _qBE = new THREE.Quaternion(), _qD = new THREE.Quaternion();
+// The response setting is tuned for head turns in rad/s; arm landmarks move in m/s, a few times
+// slower, so the filter let go too late and the arms trailed ~0.2 s behind.
+const ARM_BETA = 8;
+const ARM_BRIDGE_MAX_S = 0.1;  // carry an arm along its turn for at most this long after a sample
+const ARM_BRIDGE_MAX_RAD = 0.6;   // a bigger turn between two samples is a glitch, not motion: don't carry it on
+
+/** out = b turned further by f times the turn from a to b (f = 0: b itself). */
+function bridge(a, b, f, out) {
+  out.copy(b);
+  if (!(f > 0)) return out;
+  _qD.copy(b).multiply(_qW.copy(a).invert());   // turn from a to b, in the same space
+  if (_qD.w < 0) { _qD.x = -_qD.x; _qD.y = -_qD.y; _qD.z = -_qD.z; _qD.w = -_qD.w; }
+  const angle = 2 * Math.acos(Math.min(1, _qD.w));
+  if (angle < 1e-5 || angle > ARM_BRIDGE_MAX_RAD) return out;
+  const sin = Math.sin(angle / 2);
+  _c.set(_qD.x / sin, _qD.y / sin, _qD.z / sin);
+  return out.premultiply(_qD.setFromAxisAngle(_c, angle * Math.min(f, 2)));
+}
 
 /** Signed angle from a to b around axis (a and b unit, perpendicular to axis). */
 const signedAngle = (a, b, axis) => Math.atan2(_c.crossVectors(a, b).dot(axis), a.dot(b));
@@ -42,8 +61,13 @@ export class ArmFilter {
   constructor() {
     // q: upper-arm rotation in avatar (root) space; qe: elbow rotation relative to the upper arm;
     // w: 0 = idle pose, 1 = fully tracked; hand: last seen knuckle direction (avatar space).
+    // tq/tqe: target from the latest body sample (at time tT); pq/pqe: from the one before (pT).
+    // q1/qe1: first stage of the two-stage easing.
     const arm = () => ({
       q: new THREE.Quaternion(), qe: new THREE.Quaternion(), w: 0, seen: false,
+      q1: new THREE.Quaternion(), qe1: new THREE.Quaternion(),
+      tq: new THREE.Quaternion(), tqe: new THREE.Quaternion(), pq: new THREE.Quaternion(), pqe: new THREE.Quaternion(),
+      tT: null, pT: null,
       bendDir: new THREE.Vector3(0, 0, 1), hand: new THREE.Vector3(0, 0, 1), handSeen: false,
     });
     this.arms = { left: arm(), right: arm() };
@@ -52,7 +76,7 @@ export class ArmFilter {
 
   reset() {
     for (const a of Object.values(this.arms)) {
-      a.w = 0; a.seen = false; a.q.identity(); a.qe.identity(); a.bendDir.set(0, 0, 1); a.hand.set(0, 0, 1); a.handSeen = false;
+      a.w = 0; a.seen = false; a.q.identity(); a.qe.identity(); a.tT = a.pT = null; a.bendDir.set(0, 0, 1); a.hand.set(0, 0, 1); a.handSeen = false;
     }
   }
 
@@ -61,12 +85,12 @@ export class ArmFilter {
    * One Euro on the arm landmarks (11-22), once per new body sample. Depth (z) gets half the
    * cutoff, i.e. smoothing twice as strong, because it is the noisiest axis.
    */
-  filterWorld(world, s) {
+  filterWorld(world, s, sampleT) {
     if (!world) { for (const f of this.euro.values()) f.reset(); this._lastWorld = null; return null; }
-    if (world === this._lastWorld) return this._world;
-    this._lastWorld = world;
-    const params = { minCutoff: stabilityToMinCutoff(s.stability ?? 0.7), beta: responseToBeta(s.response ?? 0.3), zScale: 0.5 };
-    const t = performance.now() / 1000;
+    if (world === this._lastWorld) { this.fresh = false; return this._world; }
+    this._lastWorld = world; this.fresh = true;
+    const params = { minCutoff: stabilityToMinCutoff(s.stability ?? 0.7), beta: responseToBeta(s.response ?? 0.3) * ARM_BETA, zScale: 0.5 };
+    const t = (Number.isFinite(sampleT) ? sampleT : performance.now()) / 1000;   // when the frame was taken
     const out = world.slice();
     for (let i = 11; i <= 22 && i < world.length; i++) {
       let f = this.euro.get(i);
@@ -77,10 +101,17 @@ export class ArmFilter {
     return (this._world = out);
   }
 
-  update(image, world, settings, dt) {
+  /**
+   * image / world: the latest body sample (the same arrays until a new one lands). now: this frame's
+   * time and sampleT: when that sample was taken, both ms on the performance.now() clock.
+   */
+  update(image, world, settings, dt, now = performance.now(), sampleT) {
     const s = settings.arms, mirror = settings.tracking.mirror, elbows = settings.model.elbows;
-    world = this.filterWorld(world, s);
-    // The landmarks are already filtered, so the final rotation easing can be lighter.
+    world = this.filterWorld(world, s, sampleT);
+    const fresh = this.fresh;
+    const tNow = Number.isFinite(sampleT) ? sampleT : now;
+    // Two-stage easing (each stage like the old single one): the arm's speed changes smoothly
+    // instead of jumping each time a body sample lands.
     const alpha = 1 - Math.pow(Math.min(0.97, s.smoothing * 0.5), dt * 60 * 0.5 + 1e-4);
     const offsetDeg = THREE.MathUtils.degToRad(s.twistOffset || 0);
     // MediaPipe world space: x right (in the image), y down, z away from camera.
@@ -98,7 +129,7 @@ export class ArmFilter {
       arm.seen = !!(world && image && s.enabled &&
         Math.min(vis(src.shoulder), vis(src.elbow), vis(needEnd)) >= s.minVisibility && inFrame(needEnd));
 
-      if (arm.seen) {
+      if (arm.seen && (fresh || arm.tT === null)) {
         vec(world[src.shoulder], S); vec(world[src.elbow], E); vec(world[src.wrist], W);
         // Hand direction: the hand points are less certain than the wrist, so accept a lower
         // visibility, and keep the last direction while they drop out.
@@ -161,10 +192,22 @@ export class ArmFilter {
           _qE.identity();
         }
 
-        if (arm.w < 0.01) { arm.q.copy(_qU); arm.qe.copy(_qE); }   // first sight: no swing-in from an old pose
-        arm.q.slerp(_qU, alpha);
-        arm.qe.slerp(_qE, alpha);
-      } else {
+        if (arm.tT === null) { arm.pq.copy(_qU); arm.pqe.copy(_qE); arm.pT = tNow; }
+        else { arm.pq.copy(arm.tq); arm.pqe.copy(arm.tqe); arm.pT = arm.tT; }
+        arm.tq.copy(_qU); arm.tqe.copy(_qE); arm.tT = tNow;
+        if (arm.w < 0.01) { arm.q.copy(_qU); arm.qe.copy(_qE); arm.q1.copy(_qU); arm.qe1.copy(_qE); }   // first sight: no swing-in
+      }
+      if (arm.seen && arm.tT !== null) {
+        // Between body samples, keep turning the way the arm was turning for the time since the
+        // sample was taken, so it glides instead of waiting and jumping.
+        const since = Math.min(ARM_BRIDGE_MAX_S * 1000, Math.max(0, now - arm.tT));
+        const span = arm.tT - arm.pT;
+        const f = span > 1 && span < 250 ? since / span : 0;
+        bridge(arm.pq, arm.tq, f, _qB); bridge(arm.pqe, arm.tqe, f, _qBE);
+        arm.q1.slerp(_qB, alpha); arm.q.slerp(arm.q1, alpha);
+        arm.qe1.slerp(_qBE, alpha); arm.qe.slerp(arm.qe1, alpha);
+      } else if (!arm.seen) {
+        arm.tT = arm.pT = null;
         arm.handSeen = false;
         for (const i of Object.values(src)) this.euro.get(i)?.reset();   // fresh start when it comes back
       }

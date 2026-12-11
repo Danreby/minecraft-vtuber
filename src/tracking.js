@@ -311,7 +311,7 @@ export class FaceTracker {
     for (const c of res.faceBlendshapes?.[0]?.categories ?? []) blendshapes[c.categoryName] = c.score;
     this.applyResult({
       face: res.faceLandmarks?.[0] || m ? { matrix: m ? m.data : null, blendshapes, landmarks: res.faceLandmarks?.[0] ?? null } : null,
-      pose, poseRan, faceMs: tFace - ts, poseMs, hands, handsRan, handsMs,
+      pose, poseRan, faceMs: tFace - ts, poseMs, hands, handsRan, handsMs, ts,
     });
     return true;
   }
@@ -411,8 +411,12 @@ export class FaceTracker {
     this.onSample?.(r);   // raw costs, for measuring the processors
     if (handsRan) { this.handsImage = hands ?? []; this.handsMs += ((handsMs || 0) - this.handsMs) * 0.1; }
     const now = performance.now();
+    // When the webcam frame was taken (same clock as performance.now): filters time their samples by it,
+    // not by when the result happened to arrive, so uneven tracker delays don't shake the avatar.
+    this.sampleT = Number.isFinite(r.ts) ? r.ts : now;
     this.faceMs += (faceMs - this.faceMs) * 0.1;
     if (poseRan) {
+      this.poseT = this.sampleT;
       this.poseImage = pose?.image ?? null;
       this.poseWorld = pose?.world ?? null;
       this.poseMs += (poseMs - this.poseMs) * 0.1;
@@ -427,6 +431,7 @@ export class FaceTracker {
     this._e.setFromQuaternion(this._q, 'YXZ');
     const bs = face.blendshapes;
     this.raw = {
+      t: this.sampleT,                                      // capture time, ms
       yaw: this._e.y, pitch: this._e.x, roll: this._e.z,
       x: this._p.x, y: this._p.y, z: this._p.z,            // centimetres-ish, camera space
       blinkL: bs.eyeBlinkLeft ?? 0, blinkR: bs.eyeBlinkRight ?? 0,  // subject's own left/right
@@ -447,6 +452,8 @@ const LID_DEAD = 0.08;           // blink score above the open-eye base before a
 const PREDICT_MAX_S = 0.15;      // lead at predict = 1, seconds
 const PREDICT_DEADZONE = 0.3;    // rad/s: nothing projected below this, all of it from twice this
 const PREDICT_MAX_RAD = 0.25;    // never aim further ahead than this
+const BRIDGE_MAX_S = 0.1;        // carry the head along its speed for at most this long after a sample
+const SPRING = 2;                // easing spring stiffness relative to the old easing rate
 
 export class PoseFilter {
   constructor() {
@@ -464,6 +471,8 @@ export class PoseFilter {
     this.measured = null;   // latest filtered measurement
     this.vel = { yaw: 0, pitch: 0, roll: 0 };   // speed of the filtered head, rad/s (for prediction)
     this.velT = null;
+    this.sampleT = null;    // capture time of the latest accepted sample, ms
+    this.speed = { headYaw: 0, headPitch: 0, headRoll: 0, lean: 0 };   // of the drawn pose (easing spring)
     this.blink = { L: new BlinkDetector(), R: new BlinkDetector(), both: new BlinkDetector() };
     // Gaze: a quick filter on the iris offset (eyes move fast), then left/ahead/right with hysteresis.
     this.gazeEuro = new OneEuro({ minCutoff: 2.5, beta: 1 });
@@ -490,7 +499,8 @@ export class PoseFilter {
       else {
         this.suspect = 0; this.rejected = false; this.lastRaw = raw; this.lastRawT = now;
         const params = { minCutoff: stabilityToMinCutoff(tr.stability), beta: responseToBeta(tr.response) };
-        const t = now / 1000, e = this.euro;
+        const t = (Number.isFinite(raw.t) ? raw.t : now) / 1000, e = this.euro;
+        this.sampleT = t * 1000;
         for (const f of Object.values(e)) f.set(params);
         const prev = this.measured;
         this.gazeVal = Number.isFinite(raw.gaze) ? this.gazeEuro.filter(raw.gaze, t) : null;
@@ -501,11 +511,11 @@ export class PoseFilter {
           yaw: e.yaw.filter(raw.yaw, t), pitch: e.pitch.filter(raw.pitch, t),
           roll: e.roll.filter(raw.roll, t), x: e.x.filter(raw.x, t),
         };
-        // Speed of the filtered head, lightly low-passed (cutoff ~4 Hz): what prediction follows.
+        // Speed of the filtered head, lightly low-passed (cutoff ~6 Hz): what prediction follows.
         const dtm = this.velT === null ? 0 : t - this.velT;
         this.velT = t;
         if (prev && dtm > 0 && dtm < 0.25) {
-          const k = 1 - Math.exp(-dtm * 2 * Math.PI * 4);
+          const k = 1 - Math.exp(-dtm * 2 * Math.PI * 6);
           for (const a of ['yaw', 'pitch', 'roll']) this.vel[a] += k * ((this.measured[a] - prev[a]) / dtm - this.vel[a]);
         } else this.vel = { yaw: 0, pitch: 0, roll: 0 };
       }
@@ -529,7 +539,10 @@ export class PoseFilter {
         headRoll: clamp((good.roll + lead('roll') - n.roll) * k * m, 0.8),
         lean: clamp(-(good.x - n.x) * 0.012 * tr.lean * m, 0.35),
       });
-      target = aim(ahead);
+      // Between camera frames, carry on along the head's speed for the time since this frame was taken,
+      // so the target glides instead of standing still and then jumping when the next frame lands.
+      const since = Math.max(0, Math.min(BRIDGE_MAX_S, (now - (this.sampleT ?? now)) / 1000));
+      target = aim((a) => ahead(a) + clamp(this.vel[a] * since, PREDICT_MAX_RAD));
       this.held = aim(() => 0);   // if the face is lost now, hold where it was, not where it was heading
       this.lostSince = 0;
       p.lost = false;
@@ -577,16 +590,21 @@ export class PoseFilter {
       else { target = { headYaw: 0, headPitch: 0, headRoll: 0, lean: 0 }; returning = !!this.held; }
     }
 
-    // Frame-rate independent exponential smoothing, plus a turn-speed limit
-    // so the head can never snap across in a single frame.
-    const sm = Math.min(0.97, tr.smoothing);
-    let a = 1 - Math.pow(sm, dt * 60 * 0.5 + 0.0001);
-    if (returning) a *= 0.2;
-    const maxStep = tr.maxSpeed * dt;
+    // Easing: a critically damped spring, so the drawn head's speed changes smoothly (a plain
+    // exponential jumps in speed each time the target moves). The turn-speed limit still applies.
+    const sm = Math.min(0.97, Math.max(0.01, tr.smoothing));
+    let w = -Math.log(sm) * 30 * SPRING;   // rad/s; smoothing 0.6 -> ~31
+    if (returning) w *= 0.45;
+    const n = Math.max(1, Math.ceil(dt / 0.004)), h = dt / n;
     for (const key of ['headYaw', 'headPitch', 'headRoll', 'lean']) {
-      const step = (target[key] - p[key]) * a;
-      const lim = key === 'lean' ? maxStep * 0.5 : maxStep;
-      p[key] += Math.max(-lim, Math.min(lim, step));
+      const lim = key === 'lean' ? tr.maxSpeed * 0.5 : tr.maxSpeed;
+      let x = p[key], v = this.speed[key];
+      for (let i = 0; i < n; i++) {
+        v += (w * w * (target[key] - x) - 2 * w * v) * h;
+        v = Math.max(-lim, Math.min(lim, v));
+        x += v * h;
+      }
+      p[key] = x; this.speed[key] = v;
     }
     return p;
   }
