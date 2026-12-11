@@ -42,3 +42,16 @@ test('turning floating eyes off goes back to the pixel faces', async () => {
   assert.strictEqual(n, 0);
   await page.evaluate(() => { app.settings.model.floatingEyes = true; app.rebuildModel(); });
 });
+
+test('the tracker reports how many frames a second the webcam really sends', async () => {
+  const c = await b.context.newPage();
+  await c.goto(`${b.base}/?autostart`);
+  for (let i = 0; i < 40 && !(await c.evaluate(() => app.tracker.running && app.tracker.seq > 5)); i++) {
+    if (!(await c.evaluate(() => app.tracker.running))) await c.evaluate(() => app.startCamera()).catch(() => {});
+    await c.waitForTimeout(500);
+  }
+  await c.waitForTimeout(2500);
+  const fps = await c.evaluate(() => app.tracker.cameraFps);
+  await c.close();
+  assert.ok(fps > 5 && fps < 70, `camera fps ${fps}`);
+});

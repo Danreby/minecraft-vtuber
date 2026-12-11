@@ -208,11 +208,12 @@ export class FaceTracker {
       const onFrame = () => {
         if (this.stream !== stream) return;           // camera restarted/stopped
         this.newFrame = true;
+        this._camFrames++;
         this.video.requestVideoFrameCallback(onFrame);
       };
       this.video.requestVideoFrameCallback(onFrame);
     }
-    this._frames = 0; this._drops = 0; this._fpsT = performance.now();
+    this._frames = 0; this._drops = 0; this._camFrames = 0; this._fpsT = performance.now();
   }
 
   stop() {
@@ -401,7 +402,9 @@ export class FaceTracker {
     if (now - this._fpsT > 1000) {
       const s = (now - this._fpsT) / 1000;
       this.fps = this._frames / s; this.dropped = this._drops / s;
-      this._frames = 0; this._drops = 0; this._fpsT = now;
+      // Frames the webcam really sent (it may send fewer than asked, e.g. 15 in dim light). null: can't tell.
+      this.cameraFps = 'requestVideoFrameCallback' in (this.video || {}) && !document.hidden ? (this._camFrames || 0) / s : null;
+      this._frames = 0; this._drops = 0; this._camFrames = 0; this._fpsT = now;
     }
   }
 
