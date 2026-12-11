@@ -31,6 +31,7 @@ export function buildGui(app) {
   const fModel = gui.addFolder('Model');
   fModel.add(s.model, 'voxelSize', 0.3, 1, 0.01).name('Voxel size').onFinishChange(rebuild).onChange(() => app.rebuildModel());
   fModel.add(s.model, 'showOuter').name('Outer layer (hat/jacket)').onChange(rebuild);
+  fModel.add(s.model, 'floatingEyes').name('Floating irises').onChange(rebuild);
   fModel.add(s.model, 'outerStyle', { '3D voxels': 'voxel', 'Flat (vanilla)': 'flat' }).name('Outer layer style').onChange(rebuild);
   fModel.add(s.model, 'outerThickness', 0.25, 2, 0.05).name('Outer layer depth').onChange(() => app.rebuildModel()).onFinishChange(rebuild);
   fModel.add(s.model, 'shading', { 'Lit': 'lit', 'Unlit (flat colours)': 'unlit' }).name('Shading').onChange(rebuild);
@@ -138,6 +139,7 @@ export function buildGui(app) {
   // ---- Animation
   const fAnim = gui.addFolder('Idle animation');
   fAnim.add(s.animation, 'breathing', 0, 3, 0.05).name('Breathing').onChange(save);
+  fAnim.add(s.animation, 'eyeIdle', 0, 2, 0.05).name('Eye glances').onChange(save);
   fAnim.add(s.animation, 'idleSway', 0, 3, 0.05).name('Arm sway').onChange(save);
   fAnim.add(s.animation, 'talkBob', 0, 3, 0.05).name('Talking head bob').onChange(save);
   fAnim.add(s.animation, 'elbowBend', 0, 120, 1).name('Resting elbow bend (°)').onChange(save);

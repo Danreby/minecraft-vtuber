@@ -92,3 +92,22 @@ test('one-pixel-tall eyes (white + blue) move too', async () => {
   assert.deepStrictEqual(painted(p.lookLeft), { '4,1': '#3355aa', '4,2': '#ffffff', '4,5': '#3355aa', '4,6': '#ffffff' });
   assert.deepStrictEqual(painted(p.lookRight), {});
 });
+
+test('eyeLayout finds each iris, its colours and how far it can slide', async () => {
+  const { eyeLayout } = await import('../src/faces.js');
+  const { eyes, whites } = eyeLayout(userFace(), false);
+  assert.deepStrictEqual(eyes.map(({ side, rows, cols, iris, colors, slide }) => ({ side, rows, cols, iris, colors, slide })), [
+    // side R = columns 0-3 (closes with eyeR), as the blink faces.
+    { side: 'R', rows: [4, 5], cols: [1, 2], iris: [2], colors: [['#036810'], ['#1ce438']], slide: [-1, 0] },
+    { side: 'L', rows: [4, 5], cols: [5, 6], iris: [5], colors: [['#036810'], ['#1ce438']], slide: [0, 1] },
+  ]);
+  // Under the moving irises the eye is white, row by row.
+  assert.deepStrictEqual(painted(whites), { '4,2': '#97abc7', '5,2': '#ebebeb', '4,5': '#97abc7', '5,5': '#ebebeb' });
+});
+
+test('a face without a readable iris has no layout', async () => {
+  const { eyeLayout } = await import('../src/faces.js');
+  const s = skin(['cccccccc', 'cccccccc', 'cccccccc', 'cccccccc', 'cddccddc', 'cccccccc', 'cccccccc', 'cccccccc'],
+    { c: '#ffce96', d: '#202020' });   // all-dark eyes: nothing to slide against
+  assert.deepStrictEqual(eyeLayout(s, false).eyes, []);
+});

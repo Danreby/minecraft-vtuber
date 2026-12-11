@@ -438,13 +438,14 @@ export class FaceTracker {
 
 /** Turns raw tracker output into a smoothed avatar pose. */
 const GAZE_THRESHOLD = 0.25;     // iris offset (after sensitivity) that counts as looking aside
+const GAZE_RANGE = 0.3;          // iris offset that moves a floating iris all the way across
 const PREDICT_MAX_S = 0.15;      // lead at predict = 1, seconds
 const PREDICT_DEADZONE = 0.3;    // rad/s: nothing projected below this, all of it from twice this
 const PREDICT_MAX_RAD = 0.25;    // never aim further ahead than this
 
 export class PoseFilter {
   constructor() {
-    this.pose = { headYaw: 0, headPitch: 0, headRoll: 0, lean: 0, blinkL: false, blinkR: false, mouthLevel: 0, talk: 0, gaze: 0, t: 0, lost: false };
+    this.pose = { headYaw: 0, headPitch: 0, headRoll: 0, lean: 0, blinkL: false, blinkR: false, mouthLevel: 0, talk: 0, gaze: 0, gazeX: 0, eyesTracked: false, t: 0, lost: false };
     this.reset();
   }
 
@@ -533,17 +534,21 @@ export class PoseFilter {
       if (tr.mirror) [L, R] = [R, L];
       p.blinkL = L; p.blinkR = R;
       // Gaze. While an eye is shut its iris points jump around: keep looking where it was.
-      if (tr.eyes === false || this.gazeVal === null) { this.gazeGate.reset(); p.gaze = 0; }
-      else if (!L && !R) {
-        const v = (this.gazeVal - (n.gaze || 0)) * (tr.gazeSensitivity ?? 1) * (tr.mirror ? -1 : 1) * (tr.gazeInvert ? -1 : 1);
-        p.gaze = this.gazeGate.update(v, GAZE_THRESHOLD);
+      if (tr.eyes === false || this.gazeVal === null) { this.gazeGate.reset(); p.gaze = 0; p.gazeX = 0; p.eyesTracked = false; }
+      else {
+        p.eyesTracked = true;
+        if (!L && !R) {
+          const v = (this.gazeVal - (n.gaze || 0)) * (tr.gazeSensitivity ?? 1) * (tr.mirror ? -1 : 1) * (tr.gazeInvert ? -1 : 1);
+          p.gaze = this.gazeGate.update(v, GAZE_THRESHOLD);    // left / ahead / right, for the pixel faces
+          p.gazeX = Math.max(-1, Math.min(1, v / GAZE_RANGE));  // smooth, for floating irises
+        }
       }
     } else {
       // Face lost: stay where we were (optionally drift back to centre after a while).
       if (!this.lostSince) this.lostSince = now;
       p.lost = !!this.held;
       p.blinkL = p.blinkR = false;
-      p.gaze = 0; this.gazeGate.reset();
+      p.gaze = 0; p.gazeX = 0; p.eyesTracked = false; this.gazeGate.reset();
       for (const d of Object.values(this.blink)) d.reset();
       const ret = tr.returnAfter;
       if (this.held && (ret <= 0 || now - this.lostSince < ret * 1000)) target = this.held;

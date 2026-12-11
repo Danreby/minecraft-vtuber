@@ -23,6 +23,7 @@ export const DEFAULTS = () => ({
   },
   model: {
     voxelSize: 1.0,          // 1 = solid blocks, < 1 = gaps between voxels
+    floatingEyes: true,      // irises glide inside the eyes (off: they jump a pixel, as painted faces)
     showOuter: true,
     outerStyle: 'voxel',     // voxel (3D layers) | flat (vanilla)
     outerThickness: 0.75,    // in Minecraft pixels
@@ -111,6 +112,7 @@ export const DEFAULTS = () => ({
   },
   animation: {
     breathing: 1.0,
+    eyeIdle: 1.0,            // how much the eyes glance around on their own (0 = never)
     idleSway: 1.0,
     talkBob: 1.0,
     elbowBend: 10,           // degrees of elbow bend when the arms aren't tracked

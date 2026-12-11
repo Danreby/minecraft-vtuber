@@ -78,3 +78,13 @@ test('the gaze goes back to centre when the face is lost', async () => {
   const p = f.update(null, s, 1 / 30, 1000 + f._gt + 40, f._seq);
   assert.strictEqual(p.gaze, 0);
 });
+
+test('besides left/ahead/right, the filter gives a smooth gaze for floating irises', async () => {
+  const small = (await gazeRun(0.06, { mirror: false })).p;
+  assert.strictEqual(small.gaze, 0);                 // not far enough for the pixel faces…
+  assert.ok(small.gazeX > 0.1 && small.gazeX < 0.4, `gazeX ${small.gazeX}`);   // …but the floating iris already leans
+  assert.ok(Math.abs((await gazeRun(0.5, { mirror: false })).p.gazeX - 1) < 1e-9);   // clamped
+  assert.ok((await gazeRun(0.06, { mirror: true })).p.gazeX < -0.1);
+  assert.strictEqual((await gazeRun(0.5, { mirror: false })).p.eyesTracked, true);
+  assert.strictEqual((await gazeRun(0.5, { mirror: false, eyes: false })).p.eyesTracked, false);
+});
