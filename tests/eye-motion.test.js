@@ -48,3 +48,54 @@ test('the eyes lead a head turn', async () => {
   const back = await run(1.5, (t) => ({ target: 0, tracked: true, idle: 0, headYaw: Math.min(t, 0.5) * 2 }));
   assert.ok(Math.abs(back.at(-1)) < 0.05, 'stays aside after the head stopped');
 });
+
+async function run2(seconds, input) {
+  const { EyeMotion } = await import('../src/eye-motion.js');
+  const m = new EyeMotion(seeded(7));
+  const out = [];
+  for (let i = 0; i < seconds * 60; i++) { m.update(1 / 60, { idle: 1, ...(typeof input === 'function' ? input(i / 60) : input) }); out.push({ x: m.x, y: m.y, lidL: m.lid.L, lidR: m.lid.R }); }
+  return out;
+}
+
+test('the iris glides up and down too', async () => {
+  const o = await run2(1, { targetY: 1, tracked: true, idle: 0 });
+  assert.ok(o[0].y < 0.3);
+  assert.ok(Math.abs(o.at(-1).y - 1) < 0.03);
+});
+
+test('tilting the head down sends the eyes down first', async () => {
+  const o = await run2(0.5, (t) => ({ tracked: true, idle: 0, headPitch: t * 2 }));
+  assert.ok(o.at(-1).y > 0.1, `y ${o.at(-1).y}`);
+});
+
+test('glances go up and down as well when nothing is tracked', async () => {
+  const o = await run2(40, { tracked: false });
+  assert.ok(Math.max(...o.map((v) => Math.abs(v.y))) > 0.2);
+});
+
+test('eyelids shut fast and open a little softer', async () => {
+  const shut = await run2(0.1, { tracked: true, idle: 0, lidL: 1, lidR: 1 });
+  assert.ok(shut[4].lidL > 0.9, `closing too slow: ${shut[4].lidL}`);   // ~70 ms
+  const { EyeMotion } = await import('../src/eye-motion.js');
+  const m = new EyeMotion(seeded(7));
+  for (let i = 0; i < 30; i++) m.update(1 / 60, { tracked: true, idle: 0, lidL: 1, lidR: 1 });
+  for (let i = 0; i < 5; i++) m.update(1 / 60, { tracked: true, idle: 0, lidL: 0, lidR: 0 });
+  assert.ok(m.lid.L > 0.15, `opened instantly: ${m.lid.L}`);
+  for (let i = 0; i < 20; i++) m.update(1 / 60, { tracked: true, idle: 0, lidL: 0, lidR: 0 });
+  assert.ok(m.lid.L < 0.05);
+});
+
+test('looking down lowers the eyelids a little; looking up does not', async () => {
+  const down = await run2(1, { targetY: 1, tracked: true, idle: 0 });
+  assert.ok(down.at(-1).lidL > 0.2 && down.at(-1).lidL < 0.5, `lid ${down.at(-1).lidL}`);
+  const up = await run2(1, { targetY: -1, tracked: true, idle: 0 });
+  assert.ok(up.at(-1).lidL < 0.01);
+});
+
+test('with nothing tracked the eyes blink now and then on their own; while tracked, never', async () => {
+  const idle = await run2(30, { tracked: false });
+  const shut = idle.filter((v) => v.lidL > 0.9).length / idle.length;
+  assert.ok(shut > 0 && shut < 0.08, `shut ${shut}`);
+  const tracked = await run2(30, { tracked: true });
+  assert.ok(Math.max(...tracked.map((v) => v.lidL)) < 0.5);
+});

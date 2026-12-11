@@ -14,23 +14,30 @@ test('the skin gets one floating iris per eye that glides between pixels on its 
   // No camera: the eyes glance around by themselves. Sample where the irises sit for a while.
   const xs = await page.evaluate(async () => {
     const out = [];
-    for (let i = 0; i < 120; i++) { await new Promise((r) => setTimeout(r, 50)); out.push(...app.avatar.irises.map((i) => i.mesh.position.x)); }
+    for (let i = 0; i < 120; i++) { await new Promise((r) => setTimeout(r, 50)); out.push(...app.avatar.irises.map((i) => i.dx)); }
     return out;
   });
   assert.ok(xs.some((x) => Math.abs(x) > 0.2), 'the irises never moved');
   assert.ok(xs.some((x) => Math.abs(x) > 0.02 && Math.abs(x) < 0.98), 'the irises only jumped whole pixels');
 });
 
-test('an iris hides while its eye is shut', async () => {
-  const vis = await page.evaluate(() => {
-    const pose = { t: 100, headYaw: 0, blinkR: true, blinkL: false, gazeX: 0, eyesTracked: false };
-    app.avatar.placeIrises(pose, app.settings);
-    return Object.fromEntries(app.avatar.irises.map((i) => [i.eye.side, i.mesh.visible]));
-  });
-  assert.deepStrictEqual(vis, { R: false, L: true });
+test('eyelids follow how closed each eye is, and a shut eye shows its painted blink', async () => {
+  const run = (lidR) => page.evaluate((lidR) => {
+    const av = app.avatar;
+    av.eyeMotion.reset(); av.eyeT = null;
+    let shut;
+    for (let i = 0; i < 40; i++) shut = av.placeIrises({ t: 100 + i / 60, headYaw: 0, headPitch: 0, lidL: 0, lidR, gazeX: 0, gazeY: 0, eyesTracked: true }, { animation: { eyeIdle: 0 } });
+    return { shut, lid: Object.fromEntries(av.irises.map((i) => [i.eye.side, +i.lid.toFixed(2)])), vis: Object.fromEntries(av.irises.map((i) => [i.eye.side, i.mesh.visible])) };
+  }, lidR);
+  const half = await run(0.5);
+  assert.ok(Math.abs(half.lid.R - 0.5) < 0.05 && half.lid.L < 0.05, JSON.stringify(half));
+  assert.deepStrictEqual(half.vis, { R: true, L: true });
+  const shut = await run(1);
+  assert.deepStrictEqual(shut.shut, { R: true, L: false });
+  assert.deepStrictEqual(shut.vis, { R: false, L: true });
 });
 
-test('turning floating irises off goes back to the pixel faces', async () => {
+test('turning floating eyes off goes back to the pixel faces', async () => {
   const n = await page.evaluate(() => { app.settings.model.floatingEyes = false; app.rebuildModel(); return app.avatar.irises.length; });
   assert.strictEqual(n, 0);
   await page.evaluate(() => { app.settings.model.floatingEyes = true; app.rebuildModel(); });

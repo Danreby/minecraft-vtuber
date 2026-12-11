@@ -88,3 +88,21 @@ test('besides left/ahead/right, the filter gives a smooth gaze for floating iris
   assert.strictEqual((await gazeRun(0.5, { mirror: false })).p.eyesTracked, true);
   assert.strictEqual((await gazeRun(0.5, { mirror: false, eyes: false })).p.eyesTracked, false);
 });
+
+test('vertical gaze and how closed each eye is come out of the filter', async () => {
+  const { PoseFilter } = await import('../src/tracking.js');
+  const { DEFAULTS } = await import('../src/settings.js');
+  const s = DEFAULTS(); s.tracking.mirror = false; s.tracking.winks = true;
+  const f = new PoseFilter();
+  let p;
+  // Looking down, right eye (subject's) half closed, left eye open.
+  for (let i = 0; i < 20; i++) p = f.update({ yaw: 0, pitch: 0, roll: 0, x: 0, blinkL: 0.05, blinkR: 0.4, gaze: 0, gazeY: 0.3 }, s, 1 / 30, 1000 + i * 33, i + 1);
+  assert.ok(p.gazeY > 0.5, `gazeY ${p.gazeY}`);
+  assert.ok(p.lidR > 0.3 && p.lidR < 0.95, `lidR ${p.lidR}`);
+  assert.ok(p.lidL < 0.05, `lidL ${p.lidL}`);
+  // Mirrored, the avatar's eyes swap.
+  s.tracking.mirror = true;
+  const g = new PoseFilter();
+  for (let i = 0; i < 20; i++) p = g.update({ yaw: 0, pitch: 0, roll: 0, x: 0, blinkL: 0.05, blinkR: 0.4, gaze: 0, gazeY: 0 }, s, 1 / 30, 1000 + i * 33, i + 1);
+  assert.ok(p.lidL > 0.3 && p.lidR < 0.05);
+});

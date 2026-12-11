@@ -200,10 +200,14 @@ function eyeShapes(g, eyeCells) {
  */
 export function eyeLayout(skin, showOuter) {
   const g = faceGrid(skin, showOuter);
-  const shapes = eyeShapes(g, findEyes(g).eyeCells);
+  const found = findEyes(g);
+  const shapes = eyeShapes(g, found.eyeCells);
+  // Eyelids: like the pack, coloured with the pixels right above each eye (a shaded skin tone at the top edge).
+  const lidFallback = rgbToHex(...found.skinTone.map((v) => v * 0.82));
+  for (const e of shapes) e.lid = e.cols.map((c) => (e.rows[0] > 0 ? rgbToHex(...g[e.rows[0] - 1][c]) : lidFallback));
   const whites = emptyPatch();
   for (const e of shapes) for (const r of e.rows) for (const c of e.iris) whites[r * 8 + c] = rgbToHex(...e.nearestWhite(r, c));
-  return { eyes: shapes.map(({ side, rows, cols, iris, colors, slide }) => ({ side, rows, cols, iris, colors, slide })), whites };
+  return { eyes: shapes.map(({ side, rows, cols, iris, colors, slide, lid }) => ({ side, rows, cols, iris, colors, slide, lid })), whites };
 }
 
 /** Guess where the eyes and mouth are and make starter expression faces. */

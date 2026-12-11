@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { composeState, eyeLayout } from './faces.js';
 import { EyeMotion } from './eye-motion.js';
+import { irisRects, lidRects, eyeBox } from './eye-shapes.js';
 import { Nametag } from './nametag.js';
 
 /**
@@ -48,6 +49,9 @@ const _armQ = new THREE.Quaternion();
 const _torsoInverse = new THREE.Quaternion();
 const _headQ = new THREE.Quaternion();
 const _headEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+
+const EYE_EDGE = 0.3;      // how far past its eye's corner an iris may go (the overhang is cut off)
+const EYE_RANGE_Y = 0.5;   // how far up or down an iris moves (pixels)
 
 function srgb(r, g, b) { _c.setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace); return [_c.r, _c.g, _c.b]; }
 
@@ -384,41 +388,74 @@ export class Avatar {
   }
 
   /**
-   * One small piece per eye, in front of the face, coloured with the skin's iris pixels. update() slides
-   * it inside its eye; the face texture underneath shows the white of the eye (see eyeLayout).
+   * One mesh per eye, in front of the face: the iris (the skin's own iris pixels) and the upper eyelid
+   * (the skin colour right above the eye) with a darker lash edge. placeIrises() moves their corners
+   * every frame; the face texture underneath shows the white of the eye (see eyeLayout).
    */
   buildIrises() {
     for (const { mesh } of this.irises) { mesh.geometry.dispose(); mesh.removeFromParent(); }
     this.irises = [];
     if (!this.eyes) return;
     const z = 3.5 + this.opts.voxelSize / 2 + 0.02;   // just in front of the face voxels (head front is z = 4)
+    const rgb = (h) => srgb(parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16));
     for (const eye of this.eyes.eyes) {
       const buf = new GeoBuffer();
-      eye.rows.forEach((r, i) => eye.iris.forEach((c, j) => {
-        const h = eye.colors[i][j];
-        buf.boxFace([c - 3.5, 7.5 - r, z], [0.5, 0.5, 0], 2, 1, srgb(parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)));
-      }));
+      // Same order every frame: iris pixels, then eyelid columns, then lash edges (each a little further out).
+      const quads = [
+        ...irisRects(eye, 0, 0).map((r) => ({ ...r, z })),
+        ...lidRects(eye, 1).map((r) => ({ ...r, z: z + (r.edge ? 0.02 : 0.012) })),
+      ];
+      for (const q of quads) buf.boxFace([(q.x0 + q.x1) / 2, (q.y0 + q.y1) / 2, q.z], [(q.x1 - q.x0) / 2, (q.y1 - q.y0) / 2, 0], 2, 1, rgb(q.color));
       const mesh = new THREE.Mesh(buf.toGeometry(), this.currentMaterial());
-      mesh.name = `iris:${eye.side}`;
+      mesh.name = `eye:${eye.side}`;
+      mesh.frustumCulled = false;   // its corners move every frame
       this.groups.head.add(mesh);
-      this.irises.push({ mesh, eye });
+      this.irises.push({ mesh, eye, z: quads.map((q) => q.z), dx: 0, dy: 0, lid: 0 });
     }
   }
 
-  /** Slide each iris inside its eye: -1 all the way left on screen, 1 right. Hidden while that eye is shut. */
+  /**
+   * Move each iris inside its eye and lower each eyelid. Returns which eyes are fully shut, so the face
+   * shows its painted blink there instead.
+   */
   placeIrises(pose, settings) {
-    if (!this.irises.length) return;
+    if (!this.irises.length) return null;
     const dt = this.eyeT === null ? 0 : pose.t - this.eyeT;
     this.eyeT = pose.t;
-    const x = this.eyeMotion.update(dt, {
-      target: pose.gazeX || 0, tracked: !!pose.eyesTracked,
-      idle: settings.animation.eyeIdle ?? 1, headYaw: pose.headYaw || 0,
+    const m = this.eyeMotion;
+    m.update(dt, {
+      target: pose.gazeX || 0, targetY: pose.gazeY || 0, tracked: !!pose.eyesTracked,
+      idle: settings.animation.eyeIdle ?? 1, headYaw: pose.headYaw || 0, headPitch: pose.headPitch || 0,
+      lidL: pose.lidL ?? (pose.blinkL ? 1 : 0), lidR: pose.lidR ?? (pose.blinkR ? 1 : 0),
     });
-    const u = Math.max(-1, Math.min(1, x));
-    for (const { mesh, eye } of this.irises) {
-      mesh.position.x = u < 0 ? -u * eye.slide[0] : u * eye.slide[1];
-      mesh.visible = !(eye.side === 'R' ? pose.blinkR : pose.blinkL);
+    const u = Math.max(-1, Math.min(1, m.x)), w = Math.max(-1, Math.min(1, m.y));
+    const shut = {};
+    for (const it of this.irises) {
+      const { mesh, eye } = it;
+      // Sideways: the room the iris has in its eye, plus a little past the corner (cut off by the eye),
+      // so an iris already at the edge still shows it is looking further. Up/down: half a pixel, cut
+      // to the eye, like the pack's pupils.
+      it.dx = u < 0 ? u * (-eye.slide[0] + EYE_EDGE) : u * (eye.slide[1] + EYE_EDGE);
+      it.dy = w * EYE_RANGE_Y;
+      it.lid = m.lid[eye.side];
+      shut[eye.side] = it.lid > 0.97;
+      mesh.visible = !shut[eye.side];
+      if (!mesh.visible) continue;
+      const box = eyeBox(eye);
+      const lids = lidRects(eye, it.lid);
+      const rects = [...irisRects(eye, it.dx, it.dy)];
+      // Lid quads collapse to nothing at the top of the eye while it is open.
+      const nLid = eye.cols.length * 2;
+      for (let i = 0; i < nLid; i++) rects.push(lids[i] || { x0: box.x0, x1: box.x0, y0: box.y1, y1: box.y1 });
+      const pos = mesh.geometry.attributes.position;
+      rects.forEach((r, q) => {
+        const z = it.z[q], b = q * 4;
+        pos.setXYZ(b, r.x0, r.y0, z); pos.setXYZ(b + 1, r.x1, r.y0, z);
+        pos.setXYZ(b + 2, r.x1, r.y1, z); pos.setXYZ(b + 3, r.x0, r.y1, z);
+      });
+      pos.needsUpdate = true;
     }
+    return shut;
   }
 
   /** pose: { headYaw, headPitch, headRoll, lean, blinkL, blinkR, mouthLevel, gaze, gazeX, eyesTracked, talk, t } */
@@ -527,8 +564,10 @@ g.head.quaternion.copy(_headQ);
     g.cape.visible = settings.cape.show;
     this.updateCape(t, settings);
 
-    this.setFace({ eyeR: pose.blinkR, eyeL: pose.blinkL, mouth: pose.mouthLevel, gaze: pose.gaze });
-    this.placeIrises(pose, settings);
+    const shut = this.placeIrises(pose, settings);
+    this.setFace(shut
+      ? { eyeR: shut.R ?? pose.blinkR, eyeL: shut.L ?? pose.blinkL, mouth: pose.mouthLevel, gaze: pose.gaze }
+      : { eyeR: pose.blinkR, eyeL: pose.blinkL, mouth: pose.mouthLevel, gaze: pose.gaze });
   }
 
 
