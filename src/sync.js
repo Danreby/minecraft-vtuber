@@ -52,8 +52,8 @@ export class Link {
   }
 }
 
-/** Pose -> compact JSON-able object (quaternions as arrays). */
-export function packPose(p) {
+/** Pose -> compact JSON-able object (quaternions as arrays). t: sender time (ms), for the overlay's interpolation. */
+export function packPose(p, t) {
   const arm = (a) => a && {
     q: a.q.toArray(),
     qe: a.qe.toArray(),
@@ -76,6 +76,7 @@ export function packPose(p) {
 
   return {
     type: 'pose',
+    t: Number.isFinite(t) ? Math.round(t * 10) / 10 : undefined,
     headYaw: p.headYaw, headPitch: p.headPitch, headRoll: p.headRoll, lean: p.lean,
     blinkL: p.blinkL, blinkR: p.blinkR, mouthLevel: p.mouthLevel, talk: p.talk,
     arms: p.arms && { left: arm(p.arms.left), right: arm(p.arms.right) },

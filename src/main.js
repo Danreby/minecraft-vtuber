@@ -11,6 +11,7 @@ import { HandTracker } from './hands.js';
 import { LegFilter } from './legs.js';
 import { TorsoFilter } from './torso.js';
 import { capFrame } from './frame-cap.js';
+import { PoseBuffer } from './pose-buffer.js';
 import { Mic, MouthGate, FaceMouthGate } from './audio.js';
 import { FaceEditor } from './editor.js';
 import { autoPatches } from './faces.js';
@@ -47,6 +48,7 @@ class App {
     this.stage.scene.add(this.avatar.root);
     this.stage.scene.add(this.avatar.nametag.group);
     this.rig = new ItemRig(this.avatar);
+    this.poseBuffer = new PoseBuffer();   // overlay only: received poses, for interpolation
     this.handTracker = new HandTracker();
     this.forcedHand = { left: null, right: null };   // test hook: { closed, until }
     if (new URLSearchParams(location.search).has('testhooks')) {
@@ -144,7 +146,7 @@ class App {
       case 'state': this.queue(() => this.applyRemoteState(m.state)); break;
       case 'background': this.queue(() => this.refreshRemoteBackground()); break;
       case 'camera': this.stage.setCamera(m.camera); break;
-      case 'pose': this.remotePose = m; break;
+      case 'pose': this.remotePose = m; this.poseBuffer.push(m, performance.now()); break;
     }
   }
   queue(fn) { this._q = (this._q || Promise.resolve()).then(fn).catch((e) => console.warn(e)); }
@@ -259,7 +261,7 @@ class App {
       this.rig.setHand(side, pose.hands[side].closed);
     }
     // Stream the pose to OBS overlays (at most ~60 times a second).
-    if (this.overlays && now - this.lastPoseSent > 15) { this.lastPoseSent = now; this.link.send(packPose(pose)); }
+    if (this.overlays && now - this.lastPoseSent > 15) { this.lastPoseSent = now; this.link.send(packPose(pose, now)); }
     return (this.pose = pose);
   }
 
@@ -286,7 +288,8 @@ class App {
   overlayFrame(now) {
     const dt = Math.min(0.1, (now - this.last) / 1000);
     this.last = now;
-    const r = this.remotePose;
+    // Drawn a little behind real time, between two received poses: even when they arrive unevenly.
+    const r = this.poseBuffer.sample(now);
     const p = (this._rp ||= {
       headYaw: 0, headPitch: 0, headRoll: 0, lean: 0, blinkL: false, blinkR: false, mouthLevel: 0, talk: 0, t: 0,
       arms: { left: { q: new THREE.Quaternion(), qe: new THREE.Quaternion(), w: 0, seen: false }, right: { q: new THREE.Quaternion(), qe: new THREE.Quaternion(), w: 0, seen: false } },
