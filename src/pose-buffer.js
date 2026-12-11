@@ -10,7 +10,7 @@ const KEEP = 40;            // poses kept for interpolation and the timing estim
 const MIN_DELAY = 25, MAX_DELAY = 150, START_DELAY = 50;   // ms
 const GROW = 1, SHRINK = 0.25;   // ms per pose: delay and offset change slowly, so no visible jumps
 const QUAT_KEYS = new Set(['q', 'qe', 'qk']);
-const STEPPED_KEYS = new Set(['mouthLevel']);   // whole levels (face textures): switch, never blend
+const STEPPED_KEYS = new Set(['mouthLevel', 'gaze']);   // whole levels (face textures): switch, never blend
 
 export class PoseBuffer {
   constructor() { this.reset(); }

@@ -31,6 +31,7 @@ export function buildGui(app) {
   const fModel = gui.addFolder('Model');
   fModel.add(s.model, 'voxelSize', 0.3, 1, 0.01).name('Voxel size').onFinishChange(rebuild).onChange(() => app.rebuildModel());
   fModel.add(s.model, 'showOuter').name('Outer layer (hat/jacket)').onChange(rebuild);
+  fModel.add(s.model, 'floatingEyes').name('Floating irises').onChange(rebuild);
   fModel.add(s.model, 'outerStyle', { '3D voxels': 'voxel', 'Flat (vanilla)': 'flat' }).name('Outer layer style').onChange(rebuild);
   fModel.add(s.model, 'outerThickness', 0.25, 2, 0.05).name('Outer layer depth').onChange(() => app.rebuildModel()).onFinishChange(rebuild);
   fModel.add(s.model, 'shading', { 'Lit': 'lit', 'Unlit (flat colours)': 'unlit' }).name('Shading').onChange(rebuild);
@@ -103,6 +104,9 @@ export function buildGui(app) {
   fTrack.add(s.tracking, 'bodyFollow', 0, 0.8, 0.01).name('Body follows head').onChange(save);
   fTrack.add(s.tracking, 'lean', 0, 3, 0.05).name('Lean amount').onChange(save);
   fTrack.add(s.tracking, 'blinkThreshold', 0.1, 0.9, 0.01).name('Blink threshold').onChange(save);
+  fTrack.add(s.tracking, 'eyes').name('Move the irises (eye tracking)').onChange(save);
+  fTrack.add(s.tracking, 'gazeSensitivity', 0.5, 2.5, 0.05).name('Eye sensitivity').onChange(save);
+  fTrack.add(s.tracking, 'gazeInvert').name('Swap eye left/right').onChange(save);
   fTrack.add(s.tracking, 'winks').name('Separate eyes (winks)').onChange(save);
 
   // ---- Arms
@@ -135,6 +139,7 @@ export function buildGui(app) {
   // ---- Animation
   const fAnim = gui.addFolder('Idle animation');
   fAnim.add(s.animation, 'breathing', 0, 3, 0.05).name('Breathing').onChange(save);
+  fAnim.add(s.animation, 'eyeIdle', 0, 2, 0.05).name('Eye glances').onChange(save);
   fAnim.add(s.animation, 'idleSway', 0, 3, 0.05).name('Arm sway').onChange(save);
   fAnim.add(s.animation, 'talkBob', 0, 3, 0.05).name('Talking head bob').onChange(save);
   fAnim.add(s.animation, 'elbowBend', 0, 120, 1).name('Resting elbow bend (°)').onChange(save);

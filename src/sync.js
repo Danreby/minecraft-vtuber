@@ -78,7 +78,7 @@ export function packPose(p, t) {
     type: 'pose',
     t: Number.isFinite(t) ? Math.round(t * 10) / 10 : undefined,
     headYaw: p.headYaw, headPitch: p.headPitch, headRoll: p.headRoll, lean: p.lean,
-    blinkL: p.blinkL, blinkR: p.blinkR, mouthLevel: p.mouthLevel, talk: p.talk,
+    blinkL: p.blinkL, blinkR: p.blinkR, mouthLevel: p.mouthLevel, gaze: p.gaze || 0, gazeX: +(p.gazeX || 0).toFixed(3), eyesTracked: !!p.eyesTracked, talk: p.talk,
     arms: p.arms && { left: arm(p.arms.left), right: arm(p.arms.right) },
     hands: p.hands && { left: { closed: !!p.hands.left.closed, seen: !!p.hands.left.seen }, right: { closed: !!p.hands.right.closed, seen: !!p.hands.right.seen } },
     legs: p.legs && { left: leg(p.legs.left), right: leg(p.legs.right) },

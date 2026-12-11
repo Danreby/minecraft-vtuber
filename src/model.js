@@ -3,7 +3,8 @@
 // Units: 1 world unit = 1 Minecraft pixel. The model faces +Z, Y is up,
 // feet at y = 0. The character's right side is at -X.
 import * as THREE from 'three';
-import { composeState } from './faces.js';
+import { composeState, eyeLayout } from './faces.js';
+import { EyeMotion } from './eye-motion.js';
 import { Nametag } from './nametag.js';
 
 /**
@@ -221,6 +222,9 @@ export class Avatar {
     this.itemMeshes = new Set();   // accessories and hand items (see items/rig.js), lit like the body
     this.faceCache = new Map();
     this.faceKey = null;
+    this.irises = [];               // floating irises: { mesh, eye } per eye (see buildIrises)
+    this.eyeMotion = new EyeMotion();
+    this.eyeT = null;
     // Sits in world space (added to the scene by the host), positioned each frame from the head pivot.
     this.nametag = new Nametag();
   }
@@ -236,6 +240,8 @@ export class Avatar {
     this.groups.leftArm.position.set(4 + aw / 2, 10, 0);
     this.opts = { voxelSize: m.voxelSize, showOuter: m.showOuter, outerStyle: m.outerStyle, outerThickness: m.outerThickness };
     this.headDef = defs.head;
+    this.eyes = settings.model.floatingEyes !== false ? eyeLayout(skin, m.showOuter) : null;
+    if (this.eyes && !this.eyes.eyes.length) this.eyes = null;   // eyes this skin can't move: pixel faces instead
     this.invalidateFaces();
     // Elbow joint: the row (counted from the shoulder, 0 = top) that stretches.
     // Arm groups pivot at the shoulder; the arm's top is at y = 2.
@@ -277,6 +283,7 @@ export class Avatar {
       this.groups[name].add(mesh);
     }
     this.setFace({ eyeR: false, eyeL: false, mouth: 0 });
+    this.buildIrises();
     this.buildCape();
     this.applyMaterial(settings);
     this.groups.rightLeg.visible = this.groups.leftLeg.visible = m.showLegs;
@@ -334,6 +341,7 @@ export class Avatar {
     const mat = m.shading === 'unlit' ? this.unlitMaterial : this.material;
     for (const mesh of Object.values(this.meshes)) mesh.material = mat;
     for (const mesh of this.itemMeshes) mesh.material = mat;
+    for (const { mesh } of this.irises) mesh.material = mat;
   }
 
   currentMaterial() { return this.settings?.model.shading === 'unlit' ? this.unlitMaterial : this.material; }
@@ -361,7 +369,9 @@ export class Avatar {
   }
 
   setFace(state) {
-    const key = `${+!!state.eyeR}${+!!state.eyeL}${state.mouth | 0}`;
+    // Floating irises draw the iris themselves: the face shows the white of the eye under them, no pixel gaze.
+    if (this.eyes) state = { ...state, gaze: 0, whites: this.eyes.whites };
+    const key = `${+!!state.eyeR}${+!!state.eyeL}${state.mouth | 0}${Math.sign(state.gaze || 0)}${this.eyes ? 'f' : ''}`;
     if (key === this.faceKey || !this.meshes.head) return;
     let geo = this.faceCache.get(key);
     if (!geo) {
@@ -373,7 +383,45 @@ export class Avatar {
     this.faceKey = key;
   }
 
-  /** pose: { headYaw, headPitch, headRoll, lean, blinkL, blinkR, mouthLevel, talk, t } */
+  /**
+   * One small piece per eye, in front of the face, coloured with the skin's iris pixels. update() slides
+   * it inside its eye; the face texture underneath shows the white of the eye (see eyeLayout).
+   */
+  buildIrises() {
+    for (const { mesh } of this.irises) { mesh.geometry.dispose(); mesh.removeFromParent(); }
+    this.irises = [];
+    if (!this.eyes) return;
+    const z = 3.5 + this.opts.voxelSize / 2 + 0.02;   // just in front of the face voxels (head front is z = 4)
+    for (const eye of this.eyes.eyes) {
+      const buf = new GeoBuffer();
+      eye.rows.forEach((r, i) => eye.iris.forEach((c, j) => {
+        const h = eye.colors[i][j];
+        buf.boxFace([c - 3.5, 7.5 - r, z], [0.5, 0.5, 0], 2, 1, srgb(parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)));
+      }));
+      const mesh = new THREE.Mesh(buf.toGeometry(), this.currentMaterial());
+      mesh.name = `iris:${eye.side}`;
+      this.groups.head.add(mesh);
+      this.irises.push({ mesh, eye });
+    }
+  }
+
+  /** Slide each iris inside its eye: -1 all the way left on screen, 1 right. Hidden while that eye is shut. */
+  placeIrises(pose, settings) {
+    if (!this.irises.length) return;
+    const dt = this.eyeT === null ? 0 : pose.t - this.eyeT;
+    this.eyeT = pose.t;
+    const x = this.eyeMotion.update(dt, {
+      target: pose.gazeX || 0, tracked: !!pose.eyesTracked,
+      idle: settings.animation.eyeIdle ?? 1, headYaw: pose.headYaw || 0,
+    });
+    const u = Math.max(-1, Math.min(1, x));
+    for (const { mesh, eye } of this.irises) {
+      mesh.position.x = u < 0 ? -u * eye.slide[0] : u * eye.slide[1];
+      mesh.visible = !(eye.side === 'R' ? pose.blinkR : pose.blinkL);
+    }
+  }
+
+  /** pose: { headYaw, headPitch, headRoll, lean, blinkL, blinkR, mouthLevel, gaze, gazeX, eyesTracked, talk, t } */
   
   update(pose, settings) {
     const g = this.groups, a = settings.animation, tr = settings.tracking;
@@ -479,7 +527,8 @@ g.head.quaternion.copy(_headQ);
     g.cape.visible = settings.cape.show;
     this.updateCape(t, settings);
 
-    this.setFace({ eyeR: pose.blinkR, eyeL: pose.blinkL, mouth: pose.mouthLevel });
+    this.setFace({ eyeR: pose.blinkR, eyeL: pose.blinkL, mouth: pose.mouthLevel, gaze: pose.gaze });
+    this.placeIrises(pose, settings);
   }
 
 
