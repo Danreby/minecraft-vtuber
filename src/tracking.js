@@ -455,6 +455,7 @@ const LID_DEAD = 0.08;           // blink score above the open-eye base before a
 const PREDICT_MAX_S = 0.15;      // lead at predict = 1, seconds
 const PREDICT_DEADZONE = 0.3;    // rad/s: nothing projected below this, all of it from twice this
 const PREDICT_MAX_RAD = 0.25;    // never aim further ahead than this
+const OCCLUSION_ROLLBACK_MS = 200;   // a hand is noticed this late at most: hold the pose from before
 const BRIDGE_MAX_S = 0.1;        // carry the head along its speed for at most this long after a sample
 const SPRING = 2;                // easing spring stiffness relative to the old easing rate
 
@@ -467,6 +468,8 @@ export class PoseFilter {
   /** Forget the held pose (e.g. when the webcam is switched off). */
   reset() {
     this.held = null;       // last good target pose, kept while the face is lost
+    this.history = [];      // recent held poses, ~0.6 s, to step back to when a hand covers the face
+    this.wasOccluded = false;
     this.lostSince = 0;
     this.lastRaw = null; this.lastRawT = 0; this.suspect = 0; this.rejected = false; this.lastSeq = -1;
     // One Euro on each new measurement (not on every render frame): steady at rest, quick when moving.
@@ -486,13 +489,25 @@ export class PoseFilter {
     this.gazeYVal = 0; this.lidVal = { L: 0, R: 0 };
   }
 
-  update(raw, settings, dt, now, seq = 0) {
+  /** occluded: a hand covers the face (see occlusion.js): its measurements are made up, so hold. */
+  update(raw, settings, dt, now, seq = 0, occluded = false) {
     const tr = settings.tracking;
     const p = this.pose;
     p.t += dt;
 
     // At extreme angles MediaPipe sometimes returns one or two wildly wrong poses
     // just before losing the face. Ignore sudden jumps unless they persist.
+    // A hand just came over the face. The frames right before it was noticed are already twisted:
+    // hold the head where it was a moment earlier, and start the filters afresh when the face is back.
+    if (occluded && !this.wasOccluded) {
+      const back = this.history.filter((h) => h.t <= now - OCCLUSION_ROLLBACK_MS).at(-1) ?? this.history[0];
+      if (back) this.held = back.pose;
+      for (const e of Object.values(this.euro)) e.reset();
+      this.measured = null; this.velT = null; this.vel = { yaw: 0, pitch: 0, roll: 0 };
+    }
+    this.wasOccluded = occluded;
+    p.occluded = occluded;
+    if (occluded && raw) this.lastSeq = seq;
     if (raw && seq !== this.lastSeq) {
       this.lastSeq = seq;
       const prev = this.lastRaw;
@@ -523,7 +538,7 @@ export class PoseFilter {
         } else this.vel = { yaw: 0, pitch: 0, roll: 0 };
       }
     }
-    const good = raw && !this.rejected ? this.measured : null;
+    const good = raw && !this.rejected && !occluded && this.measured ? this.measured : null;
 
     let target, returning = false;
     if (good) {
@@ -547,6 +562,8 @@ export class PoseFilter {
       const since = Math.max(0, Math.min(BRIDGE_MAX_S, (now - (this.sampleT ?? now)) / 1000));
       target = aim((a) => ahead(a) + clamp(this.vel[a] * since, PREDICT_MAX_RAD));
       this.held = aim(() => 0);   // if the face is lost now, hold where it was, not where it was heading
+      this.history.push({ t: now, pose: this.held });
+      while (this.history.length && this.history[0].t < now - 600) this.history.shift();
       this.lostSince = 0;
       p.lost = false;
       // Blinks: snap, no smoothing, with hysteresis and the calibrated open-eye base.
@@ -584,12 +601,12 @@ export class PoseFilter {
     } else {
       // Face lost: stay where we were (optionally drift back to centre after a while).
       if (!this.lostSince) this.lostSince = now;
-      p.lost = !!this.held;
+      p.lost = !!this.held && !occluded;
       p.blinkL = p.blinkR = false; p.lidL = p.lidR = 0;
       p.gaze = 0; p.gazeX = 0; p.gazeY = 0; p.eyesTracked = false; this.gazeGate.reset();
       for (const d of Object.values(this.blink)) d.reset();
       const ret = tr.returnAfter;
-      if (this.held && (ret <= 0 || now - this.lostSince < ret * 1000)) target = this.held;
+      if (this.held && (occluded || ret <= 0 || now - this.lostSince < ret * 1000)) target = this.held;
       else { target = { headYaw: 0, headPitch: 0, headRoll: 0, lean: 0 }; returning = !!this.held; }
     }
 

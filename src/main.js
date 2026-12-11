@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Stage, CAMERA_PRESETS } from './scene.js';
 import { Avatar } from './model.js';
 import { BodyPacer } from './body-pacer.js';
+import { handOverFace, OcclusionGate } from './occlusion.js';
 import { FaceTracker, PoseFilter } from './tracking.js';
 import { defaultSkin, skinFromFile, skinFromUsername, storeSkin, storedSkin, clearStoredSkin } from './skin.js';
 import { loadSettings, saveSettings, mergeImported, DEFAULTS } from './settings.js';
@@ -61,6 +62,7 @@ class App {
     this.filter = new PoseFilter();
     this.armFilter = new ArmFilter();
     this.bodyPacer = new BodyPacer();
+    this.occlusion = new OcclusionGate();
     this.legFilter = new LegFilter();
     this.torsoFilter = new TorsoFilter();
     this.mic = new Mic();
@@ -237,7 +239,11 @@ class App {
     if (this.tracker.running && this.tracker.poll()) this.freshTrack = true;
     const fresh = this.freshTrack;
     this.freshTrack = false;
-    let pose = this.filter.update(this.tracker.running ? this.tracker.raw : null, this.settings, dt, now, this.tracker.seq);
+    // A hand over the face (seen by the body tracker) makes the face tracker guess: hold the head.
+    const t = this.tracker;
+    const cover = t.running && t.bodyOn ? handOverFace(t.landmarks ?? t.lastLandmarks, t.poseImage) : 0;
+    const occluded = this.occlusion.update(cover, now);
+    let pose = this.filter.update(t.running ? t.raw : null, this.settings, dt, now, t.seq, occluded);
     pose.arms = this.armFilter.update(this.tracker.running ? this.tracker.poseImage : null, this.tracker.poseWorld, this.settings, dt, now, this.tracker.poseT);
     pose.legs = this.legFilter.update(this.tracker.running ? this.tracker.poseImage : null, this.tracker.poseWorld, this.settings, dt);
     pose.torso = this.torsoFilter.update(this.tracker.running ? this.tracker.poseImage : null, this.tracker.poseWorld, this.settings, dt);
@@ -253,7 +259,8 @@ class App {
         ? ` · braços: ${[pose.arms.left.seen && 'E', pose.arms.right.seen && 'D'].filter(Boolean).join(' ') || 'fora da imagem'}` : '';
       const cam = this.tracker.cameraFps;
       const camTxt = cam ? ` (câmera: ${cam.toFixed(0)} fps)` : '';
-      const msg = seen ? `Rastreando · ${this.tracker.fps.toFixed(0)} fps${camTxt}${armsTxt}`
+      const msg = pose.occluded ? 'Mão na frente do rosto: segurando a cabeça até ela sair'
+        : seen ? `Rastreando · ${this.tracker.fps.toFixed(0)} fps${camTxt}${armsTxt}`
         : pose.lost ? 'Rosto perdido: segurando a última pose até ele voltar' : 'Nenhum rosto encontrado. Confira a luz e olhe para a câmera.';
       this.status(msg, seen ? 'ok' : 'warn', true);
       if (fresh && drawing) this.drawPreview(pose);
@@ -676,7 +683,7 @@ class App {
   updateMouth(pose, now, dt) {
     const a = this.settings.audio;
     const micOn = this.mic.running && !this.mic.suspended;
-    const faceOn = this.tracker.running && !!this.tracker.raw;   // a face is actually visible
+    const faceOn = this.tracker.running && !!this.tracker.raw && !pose.occluded;   // a face is actually visible (and not covered)
     const mic = micOn ? this.gate.update(this.mic.levelDb(), a, now, dt) : 0;
     const face = faceOn ? this.faceGate.update(this.tracker.raw.jaw, a, now, dt) : 0;
     const micT = micOn ? this.gate.talk : 0, faceT = faceOn ? this.faceGate.talk : 0;
