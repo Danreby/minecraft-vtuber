@@ -14,7 +14,7 @@ import { capFrame } from './frame-cap.js';
 import { PoseBuffer } from './pose-buffer.js';
 import { Mic, MouthGate, FaceMouthGate } from './audio.js';
 import { FaceEditor } from './editor.js';
-import { autoPatches } from './faces.js';
+import { autoPatches, facesOutdated, AUTO_FACES_VERSION } from './faces.js';
 import { drawOverlay, drawBody } from './overlay.js';
 import { ArmFilter } from './arms.js';
 import { Background, loadBackgroundFile, saveBackgroundFile } from './background.js';
@@ -22,6 +22,7 @@ import { fetchState, fetchBackground, uploadBackground, deleteBackground, Link, 
 import { prepareSkin, loadImage } from './skin.js';
 import { capeFromFile, capeFromHash, capeFromDataURL, storeCape, storedCape } from './cape.js';
 import { CapePicker } from './capepicker.js';
+import { pickDelegate, costOf } from './delegate.js';
 
 const $ = (id) => document.getElementById(id);
 // /overlay = the OBS Browser Source: no UI, no webcam, just the model driven by the control page.
@@ -82,7 +83,7 @@ class App {
     this.cape = server && 'cape' in server ? (server.cape && await capeFromDataURL(server.cape))
       : (OVERLAY ? null : await storedCape());
     if (!OVERLAY && server && 'cape' in server) storeCape(this.cape?.dataURL ?? null);
-    if (!this.settings.face.patches) this.regenerateFaces(true);
+    if (facesOutdated(this.settings.face)) this.regenerateFaces(true);
     if (!OVERLAY) { this.editor = new FaceEditor(this); this.capePicker = new CapePicker(this); }
     this.rebuildModel();
     await this.applyItems();
@@ -119,7 +120,7 @@ class App {
     if (preferLocal) this.pushState();
 
     // Load the tracking model in the background so the page appears immediately.
-    this.tracker.delegatePref = this.settings.perf.delegate;
+    this.tracker.delegatePref = this.processorChoice();
     this.tracker.onWorkerLost = () => this.toast('O rastreamento travou e foi reiniciado no modo principal', true);
     this.trackerReady = this.tracker.init().then(() => this.applyArms()).catch((e) => { console.error(e); this.status(`Face tracking failed to load: ${e.message}`, 'err'); throw e; });
     // A saved hand item loads its detector once tracking is up, off the trackerReady chain: the hand
@@ -268,6 +269,7 @@ class App {
   frame() {
     const now = performance.now();
     if (this.overlay) return this.overlayFrame(now);
+    this.frameStart = now;
     const mode = this.renderMode;
     if (mode === 'off') return;   // the ticker tracks; nobody can see this window
     // Tracking runs every display frame, so no webcam frames are missed even when drawing is capped.
@@ -281,6 +283,8 @@ class App {
     this.avatar.update(pose, this.settings);
     this.avatar.updateNametag(this.stage.camera, this.settings);
     this.stage.render();
+    // Main-thread cost of a drawn frame (tracking poll + filters + model + render calls), smoothed.
+    this.frameMs = (this.frameMs ?? 0) + (performance.now() - this.frameStart - (this.frameMs ?? 0)) * 0.1;
     this.countFps(now);
   }
 
@@ -328,14 +332,82 @@ class App {
     if (!this.settings.perf.showFps) { el.style.display = 'none'; return; }
     el.style.display = 'block';
     const t = this.tracker, cam = t.cameraInfo;
-    const parts = [`Render <b>${this.renderFps.toFixed(0)}</b> fps`];
+    const parts = [`Desenho <b>${this.renderFps.toFixed(0)}</b> fps`, `Quadro ${(this.frameMs ?? 0).toFixed(1)} ms`];
     if (t.running) {
-      parts.push(`Tracking <b>${t.fps.toFixed(0)}</b> fps`);
-      if (cam) parts.push(`Webcam ${cam.width}×${cam.height} @ ${Math.round(cam.fps)}`);
-      parts.push(`Face ${t.faceMs.toFixed(1)} ms` + (t.bodyOn ? ` · Body ${t.poseMs.toFixed(1)} ms` : ''));
-      parts.push(`Modo ${t.mode === 'worker' ? 'worker' : 'principal'} · Descartados ${t.dropped.toFixed(0)}/s`);
+      parts.push(`Rastreio <b>${t.fps.toFixed(0)}</b> fps`);
+      if (cam) parts.push(`Webcam ${cam.width}×${cam.height} a ${Math.round(cam.fps)}`);
+      parts.push(`Rosto ${t.faceMs.toFixed(1)} ms` + (t.bodyOn ? ` · Corpo ${t.poseMs.toFixed(1)} ms` : '') + (t.handsOn ? ` · Mãos ${t.handsMs.toFixed(1)} ms` : ''));
+      parts.push(`${t.mode === 'worker' ? 'Em segundo plano' : 'Na janela principal'} (${t.delegate || 'GPU'}) · Descartados ${t.dropped.toFixed(0)}/s`);
     }
+    if (this.overlays) parts.push(`Overlays ${this.overlays}`);
     el.innerHTML = parts.join('<span class="sep">|</span>');
+  }
+
+  /** The processor to start tracking on: the user's pick, or on "auto" the one measured as faster. */
+  processorChoice() {
+    const p = this.settings.perf;
+    return p.delegate === 'auto' ? (p.autoDelegate || 'auto') : p.delegate;
+  }
+
+  /** The processor setting changed: switch now, without a reload. Picking "auto" measures again. */
+  async applyDelegate() {
+    await this.trackerReady;        // switching before tracking has started would race its own start
+    const p = this.settings.perf;
+    if (p.delegate === 'auto') {
+      p.autoDelegate = null; this.save();
+      if (this.tracker.running) return this.autoDelegate();
+    }
+    return this.tracker.switchDelegate(this.processorChoice());
+  }
+
+  /**
+   * On "auto", run tracking on the GPU and then on the CPU for a couple of seconds each, keep the
+   * faster (the CPU unless the GPU is clearly faster) and remember it. Runs once; needs the camera.
+   */
+  async autoDelegate() {
+    const p = this.settings.perf, t = this.tracker;
+    if (p.delegate !== 'auto' || p.autoDelegate || this._benching || !t.running) return;
+    this._benching = true;
+    this.toast('Medindo se o rastreio fica mais rápido na placa de vídeo ou no processador. O avatar pode parar por um instante.');
+    const fast = new URLSearchParams(location.search).has('benchfast');   // test hook: shorter runs
+    const [skip, take, limit] = fast ? [3, 8, 20000] : [20, 60, 30000];
+    const costs = {};
+    try {
+      for (const d of ['GPU', 'CPU']) {
+        if (p.delegate !== 'auto' || !t.running) return;
+        await t.switchDelegate(d);
+        const ran = t.delegate === d;   // false: the GPU isn't available here
+        costs[d] = ran ? await this.measureTracking(skip, take, limit) : null;
+        // Cut short (camera stopped, setting changed, no frames): save nothing and measure again next time.
+        if (p.delegate !== 'auto' || !t.running || (ran && costs[d] === null)) return;
+      }
+      const pick = pickDelegate(costs);
+      if (p.delegate !== 'auto' || !pick) return;
+      p.autoDelegate = pick; this.save();
+      if (t.delegate !== pick) await t.switchDelegate(pick);
+      console.info('Tracking processor measured (ms per frame):', costs, '->', pick);
+    } finally { this._benching = false; }
+  }
+
+  /** Average tracking cost per frame over the next `take` results, after skipping `skip` warm-up ones. */
+  measureTracking(skip, take, limit) {
+    const t = this.tracker;
+    return new Promise((resolve) => {
+      const rows = [];
+      let seen = 0;
+      const done = (v) => { clearTimeout(timer); if (t.onSample === onSample) t.onSample = null; resolve(v); };
+      const timer = setTimeout(() => done(null), limit);
+      const onSample = (r) => {
+        // Frames that arrive while a model still loads would leave that model's cost out.
+        if (r.error || t.loadPause.active(performance.now()) || ++seen <= skip) return;
+        rows.push(r);
+        if (rows.length >= take) {
+          const every = Math.max(1, t.bodyEvery | 0);
+          done(costOf(rows, { bodyOn: t.bodyOn, handsOn: t.handsOn, bodyEvery: every, handEvery: Math.max(3, every) }));
+        }
+      };
+      t.onSample = onSample;
+    });
   }
 
   /** Apply the Performance settings that don't need a restart. */
@@ -371,6 +443,7 @@ class App {
     if (!force && !f.autoGenerated) return false;
     f.patches = autoPatches(this.skin, this.settings.model.showOuter);
     f.autoGenerated = true;
+    f.autoVersion = AUTO_FACES_VERSION;
     this.avatar.invalidateFaces();   // head is rebuilt on the next frame
     this.save();
     return true;
@@ -522,6 +595,12 @@ class App {
       this.camButton.name('■ Stop webcam');
       this.settings.tracking.autoStart = true; this.save();
       this.applyScene();
+      // First run on "auto": measure both processors once the camera has settled. (Skipped under
+      // automation, where it would reshuffle the tracker mid-test; the tests call autoDelegate() directly.)
+      if (this.settings.perf.delegate === 'auto' && !this.settings.perf.autoDelegate && !navigator.webdriver) {
+        clearTimeout(this._benchTimer);
+        this._benchTimer = setTimeout(() => this.autoDelegate().catch((e) => console.error('Measuring the tracking processor failed', e)), 4000);
+      }
       const cams = await FaceTracker.cameras();
       const opts = { 'Default camera': '' };
       cams.forEach((c, i) => { opts[c.label || `Camera ${i + 1}`] = c.deviceId; });
@@ -678,7 +757,7 @@ class App {
     const out = { settings: this.settings, skin: this.skin.dataURL, cape: this.cape?.dataURL ?? null };
     // Include an uploaded background if it's a reasonable size.
     if (this.bg.blob && this.bg.blob.size <= 20e6) {
-      out.background = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(this.bg.blob); });
+      out.background = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.onerror = () => r(undefined); fr.readAsDataURL(this.bg.blob); });   // unreadable: export without it
     }
     const blob = new Blob([JSON.stringify(out, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');

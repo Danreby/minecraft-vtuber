@@ -78,3 +78,26 @@ test('cleanItems repairs broken fine-tuning values', async () => {
   assert.deepStrictEqual(it.adjust.cartola, { pos: [0, 0, 0], rot: [1, 0, 0], scale: 1 });
   assert.strictEqual(it.adjust.oculos.scale, 5);
 });
+
+test('cleanItems keeps each item in its own slot', async () => {
+  const { cleanItems } = await import('../src/settings.js');
+  const it = cleanItems({ head: ['cartola', 'microfone'], hand: 'cartola' });
+  assert.deepStrictEqual(it.head, ['cartola']);   // a hand item is not a hat
+  assert.strictEqual(it.hand, null);              // and a hat is not held
+  assert.strictEqual(cleanItems({ hand: 'espada' }).hand, 'espada');
+});
+
+test('cleanItems keeps the closed-hand threshold inside the slider range', async () => {
+  const { cleanItems } = await import('../src/settings.js');
+  assert.strictEqual(cleanItems({ handThreshold: 50 }).handThreshold, 2);
+  assert.strictEqual(cleanItems({ handThreshold: -1 }).handThreshold, 0.9);
+  assert.strictEqual(cleanItems({ handThreshold: 1.5 }).handThreshold, 1.5);
+});
+
+test('a broken tracking processor setting falls back to auto', async () => {
+  const { mergeImported } = await import('../src/settings.js');
+  const s = mergeImported({ perf: { delegate: 'TPU', autoDelegate: 'quantum' } });
+  assert.strictEqual(s.perf.delegate, 'auto');
+  assert.strictEqual(s.perf.autoDelegate, null);
+  assert.strictEqual(mergeImported({ perf: { delegate: 'CPU', autoDelegate: 'GPU' } }).perf.delegate, 'CPU');
+});

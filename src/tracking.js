@@ -28,7 +28,7 @@ export class FaceTracker {
     this.lastLandmarks = null;
     this.seq = 0;             // increments for every processed video frame
     this._bodyEvery = 1;      // run the body tracker every Nth frame
-    this.faceMs = 0; this.poseMs = 0;   // smoothed cost of each tracker, milliseconds
+    this.faceMs = 0; this.poseMs = 0; this.handsMs = 0;   // smoothed cost of each tracker, milliseconds
     this.poseQuality = null;
     this.poseImage = null;    // latest pose landmarks, normalised image coords (+ visibility)
     this.poseWorld = null;    // latest pose landmarks, metres, hip-centred
@@ -65,7 +65,7 @@ export class FaceTracker {
   async init() {
     const face = (this._faceModel = (await exists(LOCAL_MODEL)) ? LOCAL_MODEL : REMOTE_MODEL);
     const q = new URLSearchParams(location.search);
-    const noWorker = q.has('noworker');   // test hook: force the fallback
+    const noWorker = (this._noWorker = q.has('noworker'));   // test hook: force the fallback
     this.delegatePref = q.get('delegate') || this.delegatePref || 'auto';
     if (!noWorker && await this.startWorker(new URL(face, location.href).href)) return;
     await this.initMain(face);
@@ -108,15 +108,19 @@ export class FaceTracker {
     try {
       if (this.delegatePref === 'CPU') throw new Error('CPU chosen');
       this.landmarker = await FaceLandmarker.createFromOptions(fileset, opts(model, 'GPU'));
+      this.delegate = 'GPU';
     } catch (e) {
       console.warn('GPU delegate failed, using CPU', e);
       this.landmarker = await FaceLandmarker.createFromOptions(fileset, opts(model, 'CPU'));
+      this.delegate = 'CPU';
     }
     this.mode = 'main';
   }
 
   /** Turn body/arm tracking on (quality: 'lite' | 'full') or off (null). */
   async setPose(quality) {
+    // Mid-switch: just note the wish; the switch applies the latest one when the new models are up.
+    if (this.mode === 'switching') { this._wantPose = quality; return; }
     if (quality === this.poseQuality) return;
     this.poseQuality = quality;
     this.poseImage = this.poseWorld = null;
@@ -146,6 +150,7 @@ export class FaceTracker {
   /** Turn the hand detector on or off (it only runs while a hand item is chosen). */
   async setHands(on) {
     on = !!on;
+    if (this.mode === 'switching') { this._wantHands = on; return; }   // applied when the switch ends
     if (on === this.handsWanted) return;
     this.handsWanted = on;
     this.handsImage = null;
@@ -218,6 +223,7 @@ export class FaceTracker {
     this.handsImage = null;
     this._gen++;               // results still in flight belong to the old stream
     this._busy = false; this._pending = false; this._result = null;
+    this._firstSentAt = 0;     // the 15 s "never answered" limit restarts with the next camera
   }
 
   get running() { return !!this.stream; }
@@ -289,10 +295,12 @@ export class FaceTracker {
       poseRan = true;
       poseMs = performance.now() - tFace;
     }
-    let hands = null, handsRan = false;
+    let hands = null, handsRan = false, handsMs = 0;
     if (this.hands && ++this._handTick >= Math.max(3, this._bodyEvery)   /* same rule as the worker */) {
       this._handTick = 0;
+      const th = performance.now();
       const hr = this.hands.detectForVideo(v, ts);
+      handsMs = performance.now() - th;
       hands = (hr.landmarks || []).map((landmarks, i) => ({ landmarks, score: hr.handedness?.[i]?.[0]?.score ?? 0 }));
       handsRan = true;
     }
@@ -301,7 +309,7 @@ export class FaceTracker {
     for (const c of res.faceBlendshapes?.[0]?.categories ?? []) blendshapes[c.categoryName] = c.score;
     this.applyResult({
       face: res.faceLandmarks?.[0] || m ? { matrix: m ? m.data : null, blendshapes, landmarks: res.faceLandmarks?.[0] ?? null } : null,
-      pose, poseRan, faceMs: tFace - ts, poseMs, hands, handsRan,
+      pose, poseRan, faceMs: tFace - ts, poseMs, hands, handsRan, handsMs,
     });
     return true;
   }
@@ -341,12 +349,49 @@ export class FaceTracker {
     const quality = this.poseQuality;
     this.poseQuality = null;
     this.handsOn = false;
-    this.initMain(this._faceModel)
+    this._fallback = this.initMain(this._faceModel)
       .then(() => this.setPose(quality))
       // Read the wish now: a hand item may have been chosen while the main thread was loading.
       .then(() => { const want = this.handsWanted; this.handsWanted = false; return this.setHands(want); })
       .then(() => this.onWorkerLost?.())
       .catch((e) => console.error('Main-thread tracking failed too', e));
+  }
+
+  /**
+   * Restart MediaPipe on another processor ('auto' | 'GPU' | 'CPU') while the camera keeps running.
+   * The body and hand detectors that were on come back on. Resolves once face tracking runs again.
+   */
+  switchDelegate(pref) {
+    // One switch at a time: a worker still starting must not land after a newer one.
+    this._switching = (this._switching || Promise.resolve()).catch(() => {}).then(() => this._switchNow(pref));
+    return this._switching;
+  }
+
+  async _switchNow(pref) {
+    await this._fallback;           // a main-thread fallback still loading must land before, not on top
+    this.delegatePref = pref;
+    this._wantPose = this.poseQuality; this._wantHands = this.handsWanted;
+    this.worker?.terminate(); this.worker = null;
+    this.landmarker?.close(); this.landmarker = null;
+    this.pose?.close(); this.pose = null;
+    this.hands?.close(); this.hands = null;
+    this.mode = 'switching';      // poll() does nothing until the new models load
+    this._gen++; this._busy = false; this._pending = false; this._result = null; this._strikes = 0;
+    this._answered = false; this._firstSentAt = 0;
+    this.loadPause.clear();
+    this.raw = null; this.poseQuality = null; this.handsWanted = false; this.handsOn = false;
+    this._handsGen++;
+    const face = new URL(this._faceModel, location.href).href;
+    try {
+      if (this._noWorker || !(await this.startWorker(face))) await this.initMain(this._faceModel);
+    } catch (e) {
+      if (this.delegatePref === 'CPU') throw e;
+      console.error(`Tracking failed to start (${pref}); trying the CPU`, e);
+      this.delegatePref = 'CPU';    // last try: the CPU is always there
+      await this.initMain(this._faceModel);
+    }
+    await this.setPose(this._wantPose);
+    await this.setHands(this._wantHands);
   }
 
   countFps(now, frame) {
@@ -359,8 +404,10 @@ export class FaceTracker {
   }
 
   /** Shared by both modes: turn one tracker result into raw/landmarks/pose fields. */
-  applyResult({ face, pose, poseRan, faceMs, poseMs, hands, handsRan }) {
-    if (handsRan) this.handsImage = hands ?? [];
+  applyResult(r) {
+    const { face, pose, poseRan, faceMs, poseMs, hands, handsRan, handsMs } = r;
+    this.onSample?.(r);   // raw costs, for measuring the processors
+    if (handsRan) { this.handsImage = hands ?? []; this.handsMs += ((handsMs || 0) - this.handsMs) * 0.1; }
     const now = performance.now();
     this.faceMs += (faceMs - this.faceMs) * 0.1;
     if (poseRan) {
@@ -388,6 +435,10 @@ export class FaceTracker {
 }
 
 /** Turns raw tracker output into a smoothed avatar pose. */
+const PREDICT_MAX_S = 0.15;      // lead at predict = 1, seconds
+const PREDICT_DEADZONE = 0.3;    // rad/s: nothing projected below this, all of it from twice this
+const PREDICT_MAX_RAD = 0.25;    // never aim further ahead than this
+
 export class PoseFilter {
   constructor() {
     this.pose = { headYaw: 0, headPitch: 0, headRoll: 0, lean: 0, blinkL: false, blinkR: false, mouthLevel: 0, talk: 0, t: 0, lost: false };
@@ -402,6 +453,8 @@ export class PoseFilter {
     // One Euro on each new measurement (not on every render frame): steady at rest, quick when moving.
     this.euro = { yaw: new OneEuro(), pitch: new OneEuro(), roll: new OneEuro(), x: new OneEuro() };
     this.measured = null;   // latest filtered measurement
+    this.vel = { yaw: 0, pitch: 0, roll: 0 };   // speed of the filtered head, rad/s (for prediction)
+    this.velT = null;
     this.blink = { L: new BlinkDetector(), R: new BlinkDetector(), both: new BlinkDetector() };
   }
 
@@ -423,11 +476,19 @@ export class PoseFilter {
         const params = { minCutoff: stabilityToMinCutoff(tr.stability), beta: responseToBeta(tr.response) };
         const t = now / 1000, e = this.euro;
         for (const f of Object.values(e)) f.set(params);
+        const prev = this.measured;
         this.measured = {
           ...raw,
           yaw: e.yaw.filter(raw.yaw, t), pitch: e.pitch.filter(raw.pitch, t),
           roll: e.roll.filter(raw.roll, t), x: e.x.filter(raw.x, t),
         };
+        // Speed of the filtered head, lightly low-passed (cutoff ~4 Hz): what prediction follows.
+        const dtm = this.velT === null ? 0 : t - this.velT;
+        this.velT = t;
+        if (prev && dtm > 0 && dtm < 0.25) {
+          const k = 1 - Math.exp(-dtm * 2 * Math.PI * 4);
+          for (const a of ['yaw', 'pitch', 'roll']) this.vel[a] += k * ((this.measured[a] - prev[a]) / dtm - this.vel[a]);
+        } else this.vel = { yaw: 0, pitch: 0, roll: 0 };
       }
     }
     const good = raw && !this.rejected ? this.measured : null;
@@ -436,13 +497,21 @@ export class PoseFilter {
     if (good) {
       const n = tr.neutral, k = tr.headSensitivity, m = tr.mirror ? -1 : 1;
       const clamp = (v, a) => Math.max(-a, Math.min(a, v));
-      target = {
-        headYaw: clamp((good.yaw - n.yaw) * k * m, 1.3),
-        headPitch: clamp((good.pitch - n.pitch) * k * (tr.pitchInvert ? -1 : 1), 0.9),
-        headRoll: clamp((good.roll - n.roll) * k * m, 0.8),
-        lean: clamp(-(good.x - n.x) * 0.012 * tr.lean * m, 0.35),
+      // Prediction: the filters below make the head lag (~0.1 s); aim ahead along its speed. Slow
+      // drifts (under 0.3 rad/s, i.e. noise and tiny moves) are not projected, so a still head stays still.
+      const lead = Math.max(0, Math.min(1, +tr.predict || 0)) * PREDICT_MAX_S;
+      const ahead = (a) => {
+        const v = this.vel[a], ramp = Math.max(0, Math.min(1, Math.abs(v) / PREDICT_DEADZONE - 1));
+        return clamp(v * ramp * lead, PREDICT_MAX_RAD);
       };
-      this.held = target;
+      const aim = (lead) => ({
+        headYaw: clamp((good.yaw + lead('yaw') - n.yaw) * k * m, 1.3),
+        headPitch: clamp((good.pitch + lead('pitch') - n.pitch) * k * (tr.pitchInvert ? -1 : 1), 0.9),
+        headRoll: clamp((good.roll + lead('roll') - n.roll) * k * m, 0.8),
+        lean: clamp(-(good.x - n.x) * 0.012 * tr.lean * m, 0.35),
+      });
+      target = aim(ahead);
+      this.held = aim(() => 0);   // if the face is lost now, hold where it was, not where it was heading
       this.lostSince = 0;
       p.lost = false;
       // Blinks: snap, no smoothing, with hysteresis and the calibrated open-eye base.

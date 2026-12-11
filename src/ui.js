@@ -94,6 +94,7 @@ export function buildGui(app) {
   fTrack.add(s.tracking, 'mirror').name('Mirror (like a mirror)').onChange(save);
   fTrack.add(s.tracking, 'stability', 0, 1, 0.01).name('Stability (steady at rest)').onChange(save);
   fTrack.add(s.tracking, 'response', 0, 1, 0.01).name('Response (fast moves)').onChange(save);
+  fTrack.add(s.tracking, 'predict', 0, 1, 0.05).name('Prediction (less lag)').onChange(save);
   fTrack.add(s.tracking, 'smoothing', 0, 0.95, 0.01).name('Extra smoothing').onChange(save);
   fTrack.add(s.tracking, 'headSensitivity', 0.2, 2.5, 0.05).name('Head sensitivity').onChange(save);
   fTrack.add(s.tracking, 'maxSpeed', 1, 20, 0.5).name('Max head turn speed').onChange(save);
@@ -215,8 +216,8 @@ export function buildGui(app) {
   const perf = () => { app.applyPerf(); save(); };
   fPerf.add(s.perf, 'showFps').name('Show FPS counter').onChange(perf);
   // On integrated graphics the GPU is busy with the game and CPU tracking is often faster.
-  fPerf.add(s.perf, 'delegate', { 'Auto (GPU first)': 'auto', 'GPU': 'GPU', 'CPU': 'CPU' }).name('Tracking processor')
-    .onChange(() => { save(); app.toast('Tracking processor changed. Reload the page (or restart the app) to apply it.'); });
+  fPerf.add(s.perf, 'delegate', { 'Auto (measures both once)': 'auto', 'GPU': 'GPU', 'CPU': 'CPU' }).name('Tracking processor')
+    .onChange(() => { save(); app.applyDelegate()?.catch((e) => console.error('Switching the tracking processor failed', e)); });
   fPerf.add({ go: () => app.fastPreset() }, 'go').name('⚡ Fast preset (slower PCs)');
   fPerf.add(s.perf, 'cameraFps', { '30 fps': 30, '60 fps (if your webcam supports it)': 60 }).name('Webcam frame rate').onChange(restartCam);
   fPerf.add(s.perf, 'cameraRes', { '640×480 (faster)': '480p', '1280×720': '720p' }).name('Webcam resolution').onChange(restartCam);

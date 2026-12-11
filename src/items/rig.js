@@ -64,6 +64,9 @@ export class ItemRig {
     if (this.signature !== sig) return;   // a newer apply() started while PNGs were decoding
     this.built = meshes;
     this.reattach();
+    // Free the geometry of items no longer worn (user PNGs would otherwise pile up in memory).
+    const used = new Set([...meshes.head, meshes.hand].filter(Boolean).map((m) => m.geometry));
+    for (const [key, geo] of this.geoCache) if (!used.has(geo)) { geo.dispose(); this.geoCache.delete(key); }
   }
 
   async mesh(d, items) {
