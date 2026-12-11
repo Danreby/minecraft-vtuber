@@ -111,3 +111,8 @@ test('a face without a readable iris has no layout', async () => {
     { c: '#ffce96', d: '#202020' });   // all-dark eyes: nothing to slide against
   assert.deepStrictEqual(eyeLayout(s, false).eyes, []);
 });
+
+test('eyeLayout takes the eyelid colour from the pixels right above each eye', async () => {
+  const { eyeLayout } = await import('../src/faces.js');
+  assert.deepStrictEqual(eyeLayout(userFace(), false).eyes.map((e) => e.lid), [['#ffce96', '#ffce96'], ['#ffce96', '#ffce96']]);
+});

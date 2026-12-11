@@ -302,7 +302,7 @@ class App {
     });
     p.t += dt;
     if (r) {
-      for (const k of ['headYaw', 'headPitch', 'headRoll', 'lean', 'blinkL', 'blinkR', 'mouthLevel', 'gaze', 'gazeX', 'eyesTracked', 'talk']) p[k] = r[k] ?? 0;
+      for (const k of ['headYaw', 'headPitch', 'headRoll', 'lean', 'blinkL', 'blinkR', 'mouthLevel', 'gaze', 'gazeX', 'gazeY', 'lidL', 'lidR', 'eyesTracked', 'talk']) p[k] = r[k] ?? 0;
       this.rig.setHand('left', !!r.hands?.left.closed);
       this.rig.setHand('right', !!r.hands?.right.closed);
       for (const side of ['left', 'right']) {
@@ -745,7 +745,7 @@ class App {
     const r = this.tracker.raw;
     if (!r) { this.toast('Nenhum rosto encontrado. Olhe para a câmera e tente de novo.', true); return false; }
     // Looking at the camera is the gaze centre too.
-    this.settings.tracking.neutral = { yaw: r.yaw, pitch: r.pitch, roll: r.roll, x: r.x, y: r.y, gaze: Number.isFinite(r.gaze) ? r.gaze : 0 };
+    this.settings.tracking.neutral = { yaw: r.yaw, pitch: r.pitch, roll: r.roll, x: r.x, y: r.y, gaze: Number.isFinite(r.gaze) ? r.gaze : 0, gazeY: Number.isFinite(r.gazeY) ? r.gazeY : 0 };
     // Your eyes' resting (open) blink score, so the blink threshold fits your face.
     this.settings.tracking.blinkBase = { L: Math.min(0.6, r.blinkL), R: Math.min(0.6, r.blinkR) };
     this.save();

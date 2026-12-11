@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { OneEuro, stabilityToMinCutoff, responseToBeta } from './filters.js';
 import { BlinkDetector } from './blink.js';
 import { irisOffset, GazeGate } from './gaze.js';
+import { effectiveThreshold } from './blink.js';
 
 const WASM = '/node_modules/@mediapipe/tasks-vision/wasm';
 const LOCAL_MODEL = '/models/face_landmarker.task';
@@ -431,6 +432,8 @@ export class FaceTracker {
       blinkL: bs.eyeBlinkLeft ?? 0, blinkR: bs.eyeBlinkRight ?? 0,  // subject's own left/right
       jaw: bs.jawOpen ?? 0,
       gaze: irisOffset(face.landmarks),                     // irises in their eyes, image-right positive (null: no iris points)
+      // Up/down from the look blendshapes: down positive. (The iris points barely move vertically.)
+      gazeY: ((bs.eyeLookDownLeft ?? 0) + (bs.eyeLookDownRight ?? 0) - (bs.eyeLookUpLeft ?? 0) - (bs.eyeLookUpRight ?? 0)) / 2,
     };
     this.lastSeen = now;
   }
@@ -439,13 +442,15 @@ export class FaceTracker {
 /** Turns raw tracker output into a smoothed avatar pose. */
 const GAZE_THRESHOLD = 0.25;     // iris offset (after sensitivity) that counts as looking aside
 const GAZE_RANGE = 0.3;          // iris offset that moves a floating iris all the way across
+const GAZE_RANGE_Y = 0.4;        // look-down minus look-up score that moves it all the way down
+const LID_DEAD = 0.08;           // blink score above the open-eye base before an eyelid starts to drop
 const PREDICT_MAX_S = 0.15;      // lead at predict = 1, seconds
 const PREDICT_DEADZONE = 0.3;    // rad/s: nothing projected below this, all of it from twice this
 const PREDICT_MAX_RAD = 0.25;    // never aim further ahead than this
 
 export class PoseFilter {
   constructor() {
-    this.pose = { headYaw: 0, headPitch: 0, headRoll: 0, lean: 0, blinkL: false, blinkR: false, mouthLevel: 0, talk: 0, gaze: 0, gazeX: 0, eyesTracked: false, t: 0, lost: false };
+    this.pose = { headYaw: 0, headPitch: 0, headRoll: 0, lean: 0, blinkL: false, blinkR: false, mouthLevel: 0, talk: 0, gaze: 0, gazeX: 0, gazeY: 0, lidL: 0, lidR: 0, eyesTracked: false, t: 0, lost: false };
     this.reset();
   }
 
@@ -464,6 +469,9 @@ export class PoseFilter {
     this.gazeEuro = new OneEuro({ minCutoff: 2.5, beta: 1 });
     this.gazeGate = new GazeGate();
     this.gazeVal = null;
+    this.gazeYEuro = new OneEuro({ minCutoff: 2.5, beta: 1 });
+    this.lidEuro = { L: new OneEuro({ minCutoff: 3, beta: 2 }), R: new OneEuro({ minCutoff: 3, beta: 2 }) };
+    this.gazeYVal = 0; this.lidVal = { L: 0, R: 0 };
   }
 
   update(raw, settings, dt, now, seq = 0) {
@@ -486,6 +494,8 @@ export class PoseFilter {
         for (const f of Object.values(e)) f.set(params);
         const prev = this.measured;
         this.gazeVal = Number.isFinite(raw.gaze) ? this.gazeEuro.filter(raw.gaze, t) : null;
+        this.gazeYVal = Number.isFinite(raw.gazeY) ? this.gazeYEuro.filter(raw.gazeY, t) : 0;
+        this.lidVal = { L: this.lidEuro.L.filter(raw.blinkL ?? 0, t), R: this.lidEuro.R.filter(raw.blinkR ?? 0, t) };
         this.measured = {
           ...raw,
           yaw: e.yaw.filter(raw.yaw, t), pitch: e.pitch.filter(raw.pitch, t),
@@ -531,24 +541,36 @@ export class PoseFilter {
       let L, R;
       if (tr.winks) { L = this.blink.L.update(raw.blinkL, opts(base.L)); R = this.blink.R.update(raw.blinkR, opts(base.R)); }
       else L = R = this.blink.both.update((raw.blinkL + raw.blinkR) / 2, opts((base.L + base.R) / 2));
-      if (tr.mirror) [L, R] = [R, L];
-      p.blinkL = L; p.blinkR = R;
+      // How far each eyelid is down, for floating eyes: 0 at the open-eye base, 1 where it counts as shut.
+      const lid = (score, b, shut) => {
+        if (shut) return 1;
+        if (tr.eyelids === false) return 0;
+        const th = effectiveThreshold(opts(b));
+        return Math.max(0, Math.min(1, (score - b - LID_DEAD) / Math.max(0.05, th - b - LID_DEAD)));
+      };
+      let lidL, lidR;
+      if (tr.winks) { lidL = lid(this.lidVal.L, base.L, L); lidR = lid(this.lidVal.R, base.R, R); }
+      else lidL = lidR = lid((this.lidVal.L + this.lidVal.R) / 2, (base.L + base.R) / 2, L);
+      if (tr.mirror) { [L, R] = [R, L]; [lidL, lidR] = [lidR, lidL]; }
+      p.blinkL = L; p.blinkR = R; p.lidL = lidL; p.lidR = lidR;
       // Gaze. While an eye is shut its iris points jump around: keep looking where it was.
-      if (tr.eyes === false || this.gazeVal === null) { this.gazeGate.reset(); p.gaze = 0; p.gazeX = 0; p.eyesTracked = false; }
+      if (tr.eyes === false || this.gazeVal === null) { this.gazeGate.reset(); p.gaze = 0; p.gazeX = 0; p.gazeY = 0; p.eyesTracked = false; }
       else {
         p.eyesTracked = true;
         if (!L && !R) {
           const v = (this.gazeVal - (n.gaze || 0)) * (tr.gazeSensitivity ?? 1) * (tr.mirror ? -1 : 1) * (tr.gazeInvert ? -1 : 1);
           p.gaze = this.gazeGate.update(v, GAZE_THRESHOLD);    // left / ahead / right, for the pixel faces
           p.gazeX = Math.max(-1, Math.min(1, v / GAZE_RANGE));  // smooth, for floating irises
+          const vy = (this.gazeYVal - (n.gazeY || 0)) * (tr.gazeSensitivity ?? 1);
+          p.gazeY = Math.max(-1, Math.min(1, vy / GAZE_RANGE_Y));
         }
       }
     } else {
       // Face lost: stay where we were (optionally drift back to centre after a while).
       if (!this.lostSince) this.lostSince = now;
       p.lost = !!this.held;
-      p.blinkL = p.blinkR = false;
-      p.gaze = 0; p.gazeX = 0; p.eyesTracked = false; this.gazeGate.reset();
+      p.blinkL = p.blinkR = false; p.lidL = p.lidR = 0;
+      p.gaze = 0; p.gazeX = 0; p.gazeY = 0; p.eyesTracked = false; this.gazeGate.reset();
       for (const d of Object.values(this.blink)) d.reset();
       const ret = tr.returnAfter;
       if (this.held && (ret <= 0 || now - this.lostSince < ret * 1000)) target = this.held;

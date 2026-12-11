@@ -66,6 +66,7 @@ export const DEFAULTS = () => ({
     gazeInvert: false,       // swap left and right if the eyes look the wrong way
     blinkBase: { L: 0, R: 0 }, // open-eye blink scores recorded by Calibrate
     winks: false,
+    eyelids: true,           // floating eyes: eyelids follow how open your eyes are (half closed, squinting)
     showPreview: true,
     overlay: 'contours',     // mesh | contours | points | off
     previewSize: 'medium',   // small | medium | large
@@ -74,7 +75,7 @@ export const DEFAULTS = () => ({
     returnAfter: 0,          // seconds before drifting back to centre when the face is lost (0 = hold forever)
     deviceId: '',
     autoStart: false,
-    neutral: { yaw: 0, pitch: 0, roll: 0, x: 0, y: 0, gaze: 0 },
+    neutral: { yaw: 0, pitch: 0, roll: 0, x: 0, y: 0, gaze: 0, gazeY: 0 },
   },
   arms: {
     enabled: true,
