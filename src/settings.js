@@ -60,6 +60,9 @@ export const DEFAULTS = () => ({
     bodyFollow: 0.3,
     lean: 1.0,
     blinkThreshold: 0.45,    // relative to your calibrated open-eye score (see blink.js)
+    eyes: true,              // move the irises to follow where you look (needs the Looking left/right faces)
+    gazeSensitivity: 1,      // higher = a smaller eye movement already looks aside
+    gazeInvert: false,       // swap left and right if the eyes look the wrong way
     blinkBase: { L: 0, R: 0 }, // open-eye blink scores recorded by Calibrate
     winks: false,
     showPreview: true,
@@ -70,7 +73,7 @@ export const DEFAULTS = () => ({
     returnAfter: 0,          // seconds before drifting back to centre when the face is lost (0 = hold forever)
     deviceId: '',
     autoStart: false,
-    neutral: { yaw: 0, pitch: 0, roll: 0, x: 0, y: 0 },
+    neutral: { yaw: 0, pitch: 0, roll: 0, x: 0, y: 0, gaze: 0 },
   },
   arms: {
     enabled: true,

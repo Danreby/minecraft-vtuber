@@ -361,7 +361,7 @@ export class Avatar {
   }
 
   setFace(state) {
-    const key = `${+!!state.eyeR}${+!!state.eyeL}${state.mouth | 0}`;
+    const key = `${+!!state.eyeR}${+!!state.eyeL}${state.mouth | 0}${Math.sign(state.gaze || 0)}`;
     if (key === this.faceKey || !this.meshes.head) return;
     let geo = this.faceCache.get(key);
     if (!geo) {
@@ -479,7 +479,7 @@ g.head.quaternion.copy(_headQ);
     g.cape.visible = settings.cape.show;
     this.updateCape(t, settings);
 
-    this.setFace({ eyeR: pose.blinkR, eyeL: pose.blinkL, mouth: pose.mouthLevel });
+    this.setFace({ eyeR: pose.blinkR, eyeL: pose.blinkL, mouth: pose.mouthLevel, gaze: pose.gaze });
   }
 
 

@@ -4,6 +4,7 @@ import { LoadPause } from './load-pause.js';
 import * as THREE from 'three';
 import { OneEuro, stabilityToMinCutoff, responseToBeta } from './filters.js';
 import { BlinkDetector } from './blink.js';
+import { irisOffset, GazeGate } from './gaze.js';
 
 const WASM = '/node_modules/@mediapipe/tasks-vision/wasm';
 const LOCAL_MODEL = '/models/face_landmarker.task';
@@ -429,19 +430,21 @@ export class FaceTracker {
       x: this._p.x, y: this._p.y, z: this._p.z,            // centimetres-ish, camera space
       blinkL: bs.eyeBlinkLeft ?? 0, blinkR: bs.eyeBlinkRight ?? 0,  // subject's own left/right
       jaw: bs.jawOpen ?? 0,
+      gaze: irisOffset(face.landmarks),                     // irises in their eyes, image-right positive (null: no iris points)
     };
     this.lastSeen = now;
   }
 }
 
 /** Turns raw tracker output into a smoothed avatar pose. */
+const GAZE_THRESHOLD = 0.25;     // iris offset (after sensitivity) that counts as looking aside
 const PREDICT_MAX_S = 0.15;      // lead at predict = 1, seconds
 const PREDICT_DEADZONE = 0.3;    // rad/s: nothing projected below this, all of it from twice this
 const PREDICT_MAX_RAD = 0.25;    // never aim further ahead than this
 
 export class PoseFilter {
   constructor() {
-    this.pose = { headYaw: 0, headPitch: 0, headRoll: 0, lean: 0, blinkL: false, blinkR: false, mouthLevel: 0, talk: 0, t: 0, lost: false };
+    this.pose = { headYaw: 0, headPitch: 0, headRoll: 0, lean: 0, blinkL: false, blinkR: false, mouthLevel: 0, talk: 0, gaze: 0, t: 0, lost: false };
     this.reset();
   }
 
@@ -456,6 +459,10 @@ export class PoseFilter {
     this.vel = { yaw: 0, pitch: 0, roll: 0 };   // speed of the filtered head, rad/s (for prediction)
     this.velT = null;
     this.blink = { L: new BlinkDetector(), R: new BlinkDetector(), both: new BlinkDetector() };
+    // Gaze: a quick filter on the iris offset (eyes move fast), then left/ahead/right with hysteresis.
+    this.gazeEuro = new OneEuro({ minCutoff: 2.5, beta: 1 });
+    this.gazeGate = new GazeGate();
+    this.gazeVal = null;
   }
 
   update(raw, settings, dt, now, seq = 0) {
@@ -477,6 +484,7 @@ export class PoseFilter {
         const t = now / 1000, e = this.euro;
         for (const f of Object.values(e)) f.set(params);
         const prev = this.measured;
+        this.gazeVal = Number.isFinite(raw.gaze) ? this.gazeEuro.filter(raw.gaze, t) : null;
         this.measured = {
           ...raw,
           yaw: e.yaw.filter(raw.yaw, t), pitch: e.pitch.filter(raw.pitch, t),
@@ -524,11 +532,18 @@ export class PoseFilter {
       else L = R = this.blink.both.update((raw.blinkL + raw.blinkR) / 2, opts((base.L + base.R) / 2));
       if (tr.mirror) [L, R] = [R, L];
       p.blinkL = L; p.blinkR = R;
+      // Gaze. While an eye is shut its iris points jump around: keep looking where it was.
+      if (tr.eyes === false || this.gazeVal === null) { this.gazeGate.reset(); p.gaze = 0; }
+      else if (!L && !R) {
+        const v = (this.gazeVal - (n.gaze || 0)) * (tr.gazeSensitivity ?? 1) * (tr.mirror ? -1 : 1) * (tr.gazeInvert ? -1 : 1);
+        p.gaze = this.gazeGate.update(v, GAZE_THRESHOLD);
+      }
     } else {
       // Face lost: stay where we were (optionally drift back to centre after a while).
       if (!this.lostSince) this.lostSince = now;
       p.lost = !!this.held;
       p.blinkL = p.blinkR = false;
+      p.gaze = 0; this.gazeGate.reset();
       for (const d of Object.values(this.blink)) d.reset();
       const ret = tr.returnAfter;
       if (this.held && (ret <= 0 || now - this.lostSince < ret * 1000)) target = this.held;

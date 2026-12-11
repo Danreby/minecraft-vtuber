@@ -85,3 +85,14 @@ test('poses without a time (an older control page) are drawn as they arrive', as
   b.push(p, 1000);
   assert.strictEqual(b.sample(1001).headYaw, 0.7);
 });
+
+test('the gaze reaches the overlay and switches, never blends', async () => {
+  const { PoseBuffer } = await import('../src/pose-buffer.js');
+  const { packPose } = await import('../src/sync.js');
+  const pose = (gaze) => ({ headYaw: 0, headPitch: 0, headRoll: 0, lean: 0, blinkL: false, blinkR: false, mouthLevel: 0, talk: 0, gaze });
+  const b = new PoseBuffer();
+  for (let i = 0; i < 6; i++) b.push(packPose(pose(i < 3 ? -1 : 1), i * 33), 1000 + i * 33);
+  const seen = new Set();
+  for (let now = 1000; now < 1300; now += 5) seen.add(b.sample(now).gaze);
+  assert.deepStrictEqual([...seen].sort(), [-1, 1]);
+});

@@ -103,6 +103,9 @@ export function buildGui(app) {
   fTrack.add(s.tracking, 'bodyFollow', 0, 0.8, 0.01).name('Body follows head').onChange(save);
   fTrack.add(s.tracking, 'lean', 0, 3, 0.05).name('Lean amount').onChange(save);
   fTrack.add(s.tracking, 'blinkThreshold', 0.1, 0.9, 0.01).name('Blink threshold').onChange(save);
+  fTrack.add(s.tracking, 'eyes').name('Move the irises (eye tracking)').onChange(save);
+  fTrack.add(s.tracking, 'gazeSensitivity', 0.5, 2.5, 0.05).name('Eye sensitivity').onChange(save);
+  fTrack.add(s.tracking, 'gazeInvert').name('Swap eye left/right').onChange(save);
   fTrack.add(s.tracking, 'winks').name('Separate eyes (winks)').onChange(save);
 
   // ---- Arms

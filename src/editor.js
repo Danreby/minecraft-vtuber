@@ -7,6 +7,8 @@ const STATE_FOR_TAB = {
   blink: { eyeR: true, eyeL: true, mouth: 0 },
   mouthQuiet: { eyeR: false, eyeL: false, mouth: 1 },
   mouthLoud: { eyeR: false, eyeL: false, mouth: 2 },
+  lookLeft: { eyeR: false, eyeL: false, mouth: 0, gaze: -1 },
+  lookRight: { eyeR: false, eyeL: false, mouth: 0, gaze: 1 },
 };
 
 export class FaceEditor {

@@ -250,7 +250,7 @@ class App {
     }
     this.updateMouth(pose, now, dt);
     const forced = this.editor.previewState();
-    if (forced) pose = { ...pose, blinkR: forced.eyeR, blinkL: forced.eyeL, mouthLevel: forced.mouth, talk: 0 };
+    if (forced) pose = { ...pose, blinkR: forced.eyeR, blinkL: forced.eyeL, mouthLevel: forced.mouth, gaze: forced.gaze || 0, talk: 0 };
     // Open/closed hands (only while a hand item is chosen) show or hide the hand item.
     const hands = this.settings.items.hand
       ? this.handTracker.update(this.tracker.running && this.tracker.handsOn ? this.tracker.handsImage : null, this.tracker.poseImage, this.settings, now / 1000)
@@ -295,14 +295,14 @@ class App {
     // Drawn a little behind real time, between two received poses: even when they arrive unevenly.
     const r = this.poseBuffer.sample(now);
     const p = (this._rp ||= {
-      headYaw: 0, headPitch: 0, headRoll: 0, lean: 0, blinkL: false, blinkR: false, mouthLevel: 0, talk: 0, t: 0,
+      headYaw: 0, headPitch: 0, headRoll: 0, lean: 0, blinkL: false, blinkR: false, mouthLevel: 0, gaze: 0, talk: 0, t: 0,
       arms: { left: { q: new THREE.Quaternion(), qe: new THREE.Quaternion(), w: 0, seen: false }, right: { q: new THREE.Quaternion(), qe: new THREE.Quaternion(), w: 0, seen: false } },
       legs: { left: { q: new THREE.Quaternion(), qk: new THREE.Quaternion(), w: 0, seen: false }, right: { q: new THREE.Quaternion(), qk: new THREE.Quaternion(), w: 0, seen: false } },
       torso: { q: new THREE.Quaternion(), w: 0, seen: false },
     });
     p.t += dt;
     if (r) {
-      for (const k of ['headYaw', 'headPitch', 'headRoll', 'lean', 'blinkL', 'blinkR', 'mouthLevel', 'talk']) p[k] = r[k];
+      for (const k of ['headYaw', 'headPitch', 'headRoll', 'lean', 'blinkL', 'blinkR', 'mouthLevel', 'gaze', 'talk']) p[k] = r[k] ?? 0;
       this.rig.setHand('left', !!r.hands?.left.closed);
       this.rig.setHand('right', !!r.hands?.right.closed);
       for (const side of ['left', 'right']) {
@@ -744,7 +744,8 @@ class App {
   calibrate() {
     const r = this.tracker.raw;
     if (!r) { this.toast('Nenhum rosto encontrado. Olhe para a câmera e tente de novo.', true); return false; }
-    this.settings.tracking.neutral = { yaw: r.yaw, pitch: r.pitch, roll: r.roll, x: r.x, y: r.y };
+    // Looking at the camera is the gaze centre too.
+    this.settings.tracking.neutral = { yaw: r.yaw, pitch: r.pitch, roll: r.roll, x: r.x, y: r.y, gaze: Number.isFinite(r.gaze) ? r.gaze : 0 };
     // Your eyes' resting (open) blink score, so the blink threshold fits your face.
     this.settings.tracking.blinkBase = { L: Math.min(0.6, r.blinkL), R: Math.min(0.6, r.blinkR) };
     this.save();
