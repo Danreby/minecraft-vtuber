@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Stage, CAMERA_PRESETS } from './scene.js';
 import { Avatar } from './model.js';
+import { BodyPacer } from './body-pacer.js';
 import { FaceTracker, PoseFilter } from './tracking.js';
 import { defaultSkin, skinFromFile, skinFromUsername, storeSkin, storedSkin, clearStoredSkin } from './skin.js';
 import { loadSettings, saveSettings, mergeImported, DEFAULTS } from './settings.js';
@@ -59,6 +60,7 @@ class App {
     this.tracker.onEnded = () => this.reconnectCamera();
     this.filter = new PoseFilter();
     this.armFilter = new ArmFilter();
+    this.bodyPacer = new BodyPacer();
     this.legFilter = new LegFilter();
     this.torsoFilter = new TorsoFilter();
     this.mic = new Mic();
@@ -239,11 +241,19 @@ class App {
     pose.arms = this.armFilter.update(this.tracker.running ? this.tracker.poseImage : null, this.tracker.poseWorld, this.settings, dt, now, this.tracker.poseT);
     pose.legs = this.legFilter.update(this.tracker.running ? this.tracker.poseImage : null, this.tracker.poseWorld, this.settings, dt);
     pose.torso = this.torsoFilter.update(this.tracker.running ? this.tracker.poseImage : null, this.tracker.poseWorld, this.settings, dt);
+    if (this.tracker.running && this.tracker.bodyOn) {
+      // Nothing of the body in view: check for it only a few times a second (see body-pacer.js).
+      const body = pose.arms.left.seen || pose.arms.right.seen || !!pose.legs?.left?.seen || !!pose.legs?.right?.seen || !!pose.torso?.seen;
+      const every = this.bodyPacer.update(now, body, Math.max(1, this.settings.perf.bodyEvery | 0));
+      if (every !== this.tracker.bodyEvery) this.tracker.bodyEvery = every;
+    }
     if (this.tracker.running) {
       const seen = !!this.tracker.raw;
       const armsTxt = this.settings.arms.enabled
         ? ` · braços: ${[pose.arms.left.seen && 'E', pose.arms.right.seen && 'D'].filter(Boolean).join(' ') || 'fora da imagem'}` : '';
-      const msg = seen ? `Rastreando · ${this.tracker.fps.toFixed(0)} fps${armsTxt}`
+      const cam = this.tracker.cameraFps;
+      const camTxt = cam ? ` (câmera: ${cam.toFixed(0)} fps)` : '';
+      const msg = seen ? `Rastreando · ${this.tracker.fps.toFixed(0)} fps${camTxt}${armsTxt}`
         : pose.lost ? 'Rosto perdido: segurando a última pose até ele voltar' : 'Nenhum rosto encontrado. Confira a luz e olhe para a câmera.';
       this.status(msg, seen ? 'ok' : 'warn', true);
       if (fresh && drawing) this.drawPreview(pose);
@@ -402,7 +412,7 @@ class App {
         if (r.error || t.loadPause.active(performance.now()) || ++seen <= skip) return;
         rows.push(r);
         if (rows.length >= take) {
-          const every = Math.max(1, t.bodyEvery | 0);
+          const every = Math.max(1, this.settings.perf.bodyEvery | 0);   // the chosen rate, not the idle one
           done(costOf(rows, { bodyOn: t.bodyOn, handsOn: t.handsOn, bodyEvery: every, handEvery: Math.max(3, every) }));
         }
       };
