@@ -350,7 +350,8 @@ class App {
   }
 
   /** The processor setting changed: switch now, without a reload. Picking "auto" measures again. */
-  applyDelegate() {
+  async applyDelegate() {
+    await this.trackerReady;        // switching before tracking has started would race its own start
     const p = this.settings.perf;
     if (p.delegate === 'auto') {
       p.autoDelegate = null; this.save();
@@ -367,6 +368,7 @@ class App {
     const p = this.settings.perf, t = this.tracker;
     if (p.delegate !== 'auto' || p.autoDelegate || this._benching || !t.running) return;
     this._benching = true;
+    this.toast('Medindo se o rastreio fica mais rápido na placa de vídeo ou no processador. O avatar pode parar por um instante.');
     const fast = new URLSearchParams(location.search).has('benchfast');   // test hook: shorter runs
     const [skip, take, limit] = fast ? [3, 8, 20000] : [20, 60, 30000];
     const costs = {};
@@ -374,7 +376,10 @@ class App {
       for (const d of ['GPU', 'CPU']) {
         if (p.delegate !== 'auto' || !t.running) return;
         await t.switchDelegate(d);
-        costs[d] = t.delegate === d ? await this.measureTracking(skip, take, limit) : null;   // GPU may be unavailable
+        const ran = t.delegate === d;   // false: the GPU isn't available here
+        costs[d] = ran ? await this.measureTracking(skip, take, limit) : null;
+        // Cut short (camera stopped, setting changed, no frames): save nothing and measure again next time.
+        if (p.delegate !== 'auto' || !t.running || (ran && costs[d] === null)) return;
       }
       const pick = pickDelegate(costs);
       if (p.delegate !== 'auto' || !pick) return;
@@ -393,7 +398,8 @@ class App {
       const done = (v) => { clearTimeout(timer); if (t.onSample === onSample) t.onSample = null; resolve(v); };
       const timer = setTimeout(() => done(null), limit);
       const onSample = (r) => {
-        if (r.error || ++seen <= skip) return;
+        // Frames that arrive while a model still loads would leave that model's cost out.
+        if (r.error || t.loadPause.active(performance.now()) || ++seen <= skip) return;
         rows.push(r);
         if (rows.length >= take) {
           const every = Math.max(1, t.bodyEvery | 0);
@@ -593,7 +599,7 @@ class App {
       // automation, where it would reshuffle the tracker mid-test; the tests call autoDelegate() directly.)
       if (this.settings.perf.delegate === 'auto' && !this.settings.perf.autoDelegate && !navigator.webdriver) {
         clearTimeout(this._benchTimer);
-        this._benchTimer = setTimeout(() => this.autoDelegate(), 4000);
+        this._benchTimer = setTimeout(() => this.autoDelegate().catch((e) => console.error('Measuring the tracking processor failed', e)), 4000);
       }
       const cams = await FaceTracker.cameras();
       const opts = { 'Default camera': '' };

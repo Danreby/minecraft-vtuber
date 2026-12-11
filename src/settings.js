@@ -213,7 +213,13 @@ export function itemsSignature(items) {
   return JSON.stringify([items.head, items.hand, items.handSide, items.adjust, items.custom.map((c) => [c.id, c.slot, c.png])]);
 }
 
-const withCleanItems = (s) => { s.items = cleanItems(s.items); return s; };
+const withCleanItems = (s) => {
+  s.items = cleanItems(s.items);
+  // The processor goes straight to MediaPipe: anything unknown means "auto", measured again.
+  if (!['auto', 'GPU', 'CPU'].includes(s.perf.delegate)) s.perf.delegate = 'auto';
+  if (!['GPU', 'CPU'].includes(s.perf.autoDelegate)) s.perf.autoDelegate = null;
+  return s;
+};
 
 export function loadSettings() {
   try {

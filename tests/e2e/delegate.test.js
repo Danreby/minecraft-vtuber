@@ -39,3 +39,23 @@ test('on "auto" the processor is measured once and the choice is kept', async (t
   // Already measured: asking again changes nothing.
   assert.strictEqual(await page.evaluate(async () => { await app.autoDelegate(); return app.settings.perf.autoDelegate; }), chosen);
 });
+
+test('a benchmark cut short by the camera stopping saves nothing', async (t) => {
+  const page = await open('?autostart&benchfast');
+  t.after(async () => { await page.evaluate(() => { app.settings.perf.autoDelegate = null; app.save(); }).catch(() => {}); await page.close().catch(() => {}); });
+  const saved = await page.evaluate(async () => {
+    app.settings.perf.delegate = 'auto'; app.settings.perf.autoDelegate = null;
+    const sw = app.tracker.switchDelegate.bind(app.tracker);
+    app.tracker.switchDelegate = async (d) => { await sw(d); if (d === 'CPU') app.stopCamera(); };   // stop while CPU is measured
+    await app.autoDelegate();
+    return app.settings.perf.autoDelegate;
+  });
+  assert.strictEqual(saved, null);
+});
+
+test('frames that arrive while a model is still loading are not measured', async (t) => {
+  const page = await open('?autostart');
+  t.after(() => page.close().catch(() => {}));
+  const cost = await page.evaluate(() => { app.tracker.loadPause.begin('test', performance.now()); return app.measureTracking(0, 3, 3000); });
+  assert.strictEqual(cost, null);
+});

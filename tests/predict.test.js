@@ -65,3 +65,18 @@ test('without the setting (older saved settings) nothing is predicted', async ()
   const a = await run(undefined, turn, 2), b = await run(0, turn, 2);
   assert.deepStrictEqual(a.map((r) => r.out), b.map((r) => r.out));
 });
+
+test('when the face is lost mid-turn, the head holds where it was, not where it was heading', async () => {
+  const { f, s } = await setup(1);
+  s.tracking.returnAfter = 0;   // hold forever
+  const k = s.tracking.headSensitivity;
+  let seq = 0, raw = null, lostAt = null, p;
+  for (let i = 0; i <= 240; i++) {
+    const now = 1000 + i * (1000 / 60), t = now / 1000;
+    if (t < 1.45) { if (i % 2 === 0) { seq++; raw = { yaw: turn(t), pitch: 0, roll: 0, x: 0, blinkL: 0, blinkR: 0 }; } }
+    else { if (lostAt === null) lostAt = turn(t); raw = null; }
+    p = f.update(raw, s, 1 / 60, now, seq);
+  }
+  // The filters lag a little, so it may hold slightly short of the last real position, never past it.
+  assert.ok(p.headYaw <= lostAt * k + 0.01 && p.headYaw > lostAt * k - 0.12, `held at ${p.headYaw.toFixed(3)}, face was last at ${(lostAt * k).toFixed(3)}`);
+});

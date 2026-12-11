@@ -119,6 +119,8 @@ export class FaceTracker {
 
   /** Turn body/arm tracking on (quality: 'lite' | 'full') or off (null). */
   async setPose(quality) {
+    // Mid-switch: just note the wish; the switch applies the latest one when the new models are up.
+    if (this.mode === 'switching') { this._wantPose = quality; return; }
     if (quality === this.poseQuality) return;
     this.poseQuality = quality;
     this.poseImage = this.poseWorld = null;
@@ -148,6 +150,7 @@ export class FaceTracker {
   /** Turn the hand detector on or off (it only runs while a hand item is chosen). */
   async setHands(on) {
     on = !!on;
+    if (this.mode === 'switching') { this._wantHands = on; return; }   // applied when the switch ends
     if (on === this.handsWanted) return;
     this.handsWanted = on;
     this.handsImage = null;
@@ -346,7 +349,7 @@ export class FaceTracker {
     const quality = this.poseQuality;
     this.poseQuality = null;
     this.handsOn = false;
-    this.initMain(this._faceModel)
+    this._fallback = this.initMain(this._faceModel)
       .then(() => this.setPose(quality))
       // Read the wish now: a hand item may have been chosen while the main thread was loading.
       .then(() => { const want = this.handsWanted; this.handsWanted = false; return this.setHands(want); })
@@ -365,8 +368,9 @@ export class FaceTracker {
   }
 
   async _switchNow(pref) {
+    await this._fallback;           // a main-thread fallback still loading must land before, not on top
     this.delegatePref = pref;
-    const quality = this.poseQuality, hands = this.handsWanted;
+    this._wantPose = this.poseQuality; this._wantHands = this.handsWanted;
     this.worker?.terminate(); this.worker = null;
     this.landmarker?.close(); this.landmarker = null;
     this.pose?.close(); this.pose = null;
@@ -378,9 +382,16 @@ export class FaceTracker {
     this.raw = null; this.poseQuality = null; this.handsWanted = false; this.handsOn = false;
     this._handsGen++;
     const face = new URL(this._faceModel, location.href).href;
-    if (this._noWorker || !(await this.startWorker(face))) await this.initMain(this._faceModel);
-    await this.setPose(quality);
-    await this.setHands(hands);
+    try {
+      if (this._noWorker || !(await this.startWorker(face))) await this.initMain(this._faceModel);
+    } catch (e) {
+      if (this.delegatePref === 'CPU') throw e;
+      console.error(`Tracking failed to start (${pref}); trying the CPU`, e);
+      this.delegatePref = 'CPU';    // last try: the CPU is always there
+      await this.initMain(this._faceModel);
+    }
+    await this.setPose(this._wantPose);
+    await this.setHands(this._wantHands);
   }
 
   countFps(now, frame) {
@@ -493,13 +504,14 @@ export class PoseFilter {
         const v = this.vel[a], ramp = Math.max(0, Math.min(1, Math.abs(v) / PREDICT_DEADZONE - 1));
         return clamp(v * ramp * lead, PREDICT_MAX_RAD);
       };
-      target = {
-        headYaw: clamp((good.yaw + ahead('yaw') - n.yaw) * k * m, 1.3),
-        headPitch: clamp((good.pitch + ahead('pitch') - n.pitch) * k * (tr.pitchInvert ? -1 : 1), 0.9),
-        headRoll: clamp((good.roll + ahead('roll') - n.roll) * k * m, 0.8),
+      const aim = (lead) => ({
+        headYaw: clamp((good.yaw + lead('yaw') - n.yaw) * k * m, 1.3),
+        headPitch: clamp((good.pitch + lead('pitch') - n.pitch) * k * (tr.pitchInvert ? -1 : 1), 0.9),
+        headRoll: clamp((good.roll + lead('roll') - n.roll) * k * m, 0.8),
         lean: clamp(-(good.x - n.x) * 0.012 * tr.lean * m, 0.35),
-      };
-      this.held = target;
+      });
+      target = aim(ahead);
+      this.held = aim(() => 0);   // if the face is lost now, hold where it was, not where it was heading
       this.lostSince = 0;
       p.lost = false;
       // Blinks: snap, no smoothing, with hysteresis and the calibrated open-eye base.

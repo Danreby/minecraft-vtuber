@@ -93,3 +93,11 @@ test('cleanItems keeps the closed-hand threshold inside the slider range', async
   assert.strictEqual(cleanItems({ handThreshold: -1 }).handThreshold, 0.9);
   assert.strictEqual(cleanItems({ handThreshold: 1.5 }).handThreshold, 1.5);
 });
+
+test('a broken tracking processor setting falls back to auto', async () => {
+  const { mergeImported } = await import('../src/settings.js');
+  const s = mergeImported({ perf: { delegate: 'TPU', autoDelegate: 'quantum' } });
+  assert.strictEqual(s.perf.delegate, 'auto');
+  assert.strictEqual(s.perf.autoDelegate, null);
+  assert.strictEqual(mergeImported({ perf: { delegate: 'CPU', autoDelegate: 'GPU' } }).perf.delegate, 'CPU');
+});
