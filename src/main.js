@@ -1,10 +1,10 @@
 import * as THREE from 'three';
-import { Stage, CAMERA_PRESETS } from './scene.js';
+import { Stage, CAMERA_PRESETS, headTurn, anchorView, placeView } from './scene.js';
 import { Avatar } from './model.js';
 import { BodyPacer } from './body-pacer.js';
 import { handOverFace, OcclusionGate } from './occlusion.js';
 import { FaceTracker, PoseFilter } from './tracking.js';
-import { defaultSkin, skinFromFile, skinFromUsername, storeSkin, storedSkin, clearStoredSkin } from './skin.js';
+import { defaultSkin, skinFromFile, skinFromUsername, skinFromDataURL, storeSkin, storedSkin, clearStoredSkin } from './skin.js';
 import { loadSettings, saveSettings, mergeImported, DEFAULTS } from './settings.js';
 import { buildGui } from './ui.js';
 import { buildHome } from './home.js';
@@ -19,9 +19,9 @@ import { FaceEditor } from './editor.js';
 import { autoPatches, facesOutdated, AUTO_FACES_VERSION } from './faces.js';
 import { drawOverlay, drawBody } from './overlay.js';
 import { ArmFilter } from './arms.js';
+import { PosePlayer, POSES } from './poses.js';
 import { Background, loadBackgroundFile, saveBackgroundFile } from './background.js';
 import { fetchState, fetchBackground, uploadBackground, deleteBackground, Link, packPose } from './sync.js';
-import { prepareSkin, loadImage } from './skin.js';
 import { capeFromFile, capeFromHash, capeFromDataURL, storeCape, storedCape } from './cape.js';
 import { CapePicker } from './capepicker.js';
 import { pickDelegate, costOf } from './delegate.js';
@@ -61,6 +61,7 @@ class App {
     this.tracker.onEnded = () => this.reconnectCamera();
     this.filter = new PoseFilter();
     this.armFilter = new ArmFilter();
+    this.poses = new PosePlayer();   // preset poses (keys 1-8), blended over tracking
     this.bodyPacer = new BodyPacer();
     this.occlusion = new OcclusionGate();
     this.legFilter = new LegFilter();
@@ -80,7 +81,7 @@ class App {
     }
     // Skin: same idea.
     if (server?.skin) {
-      try { this.skin = prepareSkin(await loadImage(server.skin)); if (!OVERLAY) storeSkin(server.skin); } catch { this.skin = null; }
+      try { this.skin = await skinFromDataURL(server.skin); if (!OVERLAY) storeSkin(server.skin); } catch { this.skin = null; }
     }
     this.skin ||= (OVERLAY ? null : await storedSkin()) || defaultSkin();
     // Cape: same idea (null = no cape).
@@ -107,8 +108,12 @@ class App {
     } : () => this.frame());
     if (OVERLAY) return;   // the overlay only draws what the control page sends
 
+    this.stage.controls.addEventListener('start', () => {   // dragging the camera takes it back from follow mode
+      if (this.settings.scene.follow) { this.settings.scene.follow = false; this.followCtrl?.updateDisplay(); }
+    });
     this.stage.controls.addEventListener('end', () => { this.settings.scene.camera = this.stage.getCamera(); this.save(); });
     this.stage.controls.addEventListener('change', () => {
+      if (this.settings.scene.follow) return;   // overlays follow the head themselves
       const now = performance.now();
       if (this.overlays && now - (this._camSent || 0) > 40) { this._camSent = now; this.link.send({ type: 'camera', camera: this.stage.getCamera() }); }
     });
@@ -161,8 +166,7 @@ class App {
     const next = mergeImported(state.settings);
     let skinChanged = false, capeChanged = false;
     if (state.skin && state.skin !== this.skin?.dataURL) {
-      this.skin = prepareSkin(await loadImage(state.skin));
-      skinChanged = true;
+      try { this.skin = await skinFromDataURL(state.skin); skinChanged = true; } catch (e) { console.warn('Ignored a skin that is not a PNG skin', e); }
     }
     if ('cape' in state && (state.cape || null) !== (this.cape?.dataURL ?? null)) {
       this.cape = state.cape ? await capeFromDataURL(state.cape) : null;
@@ -266,6 +270,9 @@ class App {
       if (fresh && drawing) this.drawPreview(pose);
     }
     this.updateMouth(pose, now, dt);
+    pose = this.autoBlink(pose, now);
+    pose = this.poses.apply(pose, this.settings, dt, now / 1000);
+    if (this.settings.audio.mouthOff) pose = { ...pose, mouthLevel: 0, talk: 0 };   // poses can open it too
     const forced = this.editor.previewState();
     if (forced) pose = { ...pose, blinkR: forced.eyeR, blinkL: forced.eyeL, mouthLevel: forced.mouth, gaze: forced.gaze || 0, talk: 0 };
     // Open/closed hands (only while a hand item is chosen) show or hide the hand item.
@@ -280,6 +287,7 @@ class App {
     }
     // Stream the pose to OBS overlays (at most ~60 times a second).
     if (this.overlays && now - this.lastPoseSent > 15) { this.lastPoseSent = now; this.link.send(packPose(pose, now)); }
+    this.followCamera(pose);
     return (this.pose = pose);
   }
 
@@ -335,6 +343,7 @@ class App {
       if (r.torso?.q) { p.torso.q.fromArray(r.torso.q); p.torso.w = r.torso.w ?? 0; p.torso.seen = !!r.torso.seen; }
       else { p.torso.w = 0; p.torso.seen = false; }
     }
+    this.followCamera(p);
     this.avatar.update(p, this.settings);
     this.avatar.updateNametag(this.stage.camera, this.settings);
     this.stage.render();
@@ -483,8 +492,45 @@ class App {
   setView(name) {
     this.stage.setCamera(CAMERA_PRESETS[name]);
     this.settings.scene.camera = this.stage.getCamera();
+    if (this.settings.scene.follow) this.anchorFollow({});   // presets are framed for a head facing forward
     this.save();
   }
+  /** The head pivot in the world, and the turn of the face (yaw and pitch, no roll or talking nod). */
+  headFrame(pose) {
+    const head = this.avatar.groups.head;
+    head.updateWorldMatrix(true, false);
+    return { pivot: head.getWorldPosition(new THREE.Vector3()), q: headTurn(pose) };
+  }
+  /** Camera follow: remember where the camera is relative to the head now, as if facing forward. */
+  anchorFollow(pose = this.pose || {}) {
+    const { pivot, q } = this.headFrame(pose);
+    this.settings.scene.followView = anchorView(this.stage.camera.position, this.stage.controls.target, pivot, q);
+  }
+  /** Camera follow: keep the camera's place relative to the head, so it turns as you turn. */
+  followCamera(pose) {
+    const sc = this.settings.scene, v = sc.followView;
+    if (!sc.follow || !v) return;
+    const { pivot, q } = this.headFrame(pose);
+    placeView(v, pivot, q, this.stage.camera.position, this.stage.controls.target);
+  }
+
+  /** Auto-blink: a quick blink every 2–6 s, on top of tracked blinks. Returns a copy (pose is the filter's state). */
+  autoBlink(pose, now) {
+    if (!this.settings.tracking.autoBlink) return pose;
+    const next = () => now + 2000 + Math.random() * 4000;
+    this._blinkAt ||= next();
+    if (now < this._blinkAt) return pose;
+    if (now > this._blinkAt + 150) { this._blinkAt = next(); return pose; }
+    return { ...pose, blinkL: true, blinkR: true };
+  }
+
+  /** Preset poses: a key or the panel button turns one on; again (or another pose) turns it off. */
+  togglePose(id) {
+    this.poses.toggle(id);
+    this.updatePoseButtons?.();
+    this.homePoses?.();
+  }
+
   /** Build or update the accessories and hand item from settings.items. */
   async applyItems() {
     await this.rig.apply(this.settings.items);
@@ -762,7 +808,9 @@ class App {
     const r = this.tracker.raw;
     if (!r) { this.toast('Nenhum rosto encontrado. Olhe para a câmera e tente de novo.', true); return false; }
     // Looking at the camera is the gaze centre too.
-    this.settings.tracking.neutral = { yaw: r.yaw, pitch: r.pitch, roll: r.roll, x: r.x, y: r.y, gaze: Number.isFinite(r.gaze) ? r.gaze : 0, gazeY: Number.isFinite(r.gazeY) ? r.gazeY : 0 };
+    this.settings.tracking.neutral = { yaw: r.yaw, pitch: r.pitch, roll: r.roll, x: r.x, y: r.y, gaze: Number.isFinite(r.gaze) ? r.gaze : 0, gazeY: Number.isFinite(r.gazeY) ? r.gazeY : 0,
+      // Each eye alone, for one-eye tracking (accessibility).
+      gazeL: r.gazeL ?? null, gazeR: r.gazeR ?? null, gazeYL: r.gazeYL ?? 0, gazeYR: r.gazeYR ?? 0 };
     // Your eyes' resting (open) blink score, so the blink threshold fits your face.
     this.settings.tracking.blinkBase = { L: Math.min(0.6, r.blinkL), R: Math.min(0.6, r.blinkR) };
     this.save();
@@ -772,7 +820,8 @@ class App {
 
   // ---------------------------------------------------------------- settings files
   async exportSettings() {
-    const out = { settings: this.settings, skin: this.skin.dataURL, cape: this.cape?.dataURL ?? null };
+    // 'minecraft-vtuber' is the file format's id, shared with the original project: files move both ways.
+    const out = { app: 'minecraft-vtuber', version: 2, settings: this.settings, skin: this.skin.dataURL, cape: this.cape?.dataURL ?? null };
     // Include an uploaded background if it's a reasonable size.
     if (this.bg.blob && this.bg.blob.size <= 20e6) {
       out.background = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.onerror = () => r(undefined); fr.readAsDataURL(this.bg.blob); });   // unreadable: export without it
@@ -787,19 +836,20 @@ class App {
   importSettings() { $('file-settings').click(); }
   async applyImported(file) {
     try {
+      if (file.size > 30e6) throw new Error('that file is too big');
       const json = JSON.parse(await file.text());
-      const imported = mergeImported(json.settings ?? json);
-      Object.assign(this.settings, imported);
-      if (json.skin) {
-        const { loadImage, prepareSkin } = await import('./skin.js');
-        this.skin = prepareSkin(await loadImage(json.skin));
-        storeSkin(this.skin.dataURL);
-      }
+      if (!json || typeof json !== 'object') throw new Error('not a settings file');
+      // Only embedded images: a file shouldn't make the app fetch things from elsewhere.
+      if (json.skin && !/^data:image\/png;base64,/.test(json.skin)) throw new Error('the skin in this file is not an embedded PNG');
+      if (json.background && !/^data:(image|video)\//.test(json.background)) throw new Error('the background in this file is not embedded');
+      const skin = json.skin ? await skinFromDataURL(json.skin) : null;
+      const bg = json.background ? await (await fetch(json.background)).blob() : null;
+      Object.assign(this.settings, mergeImported(json.settings ?? json));
+      if (skin) { this.skin = skin; storeSkin(skin.dataURL); }
       if ('cape' in json) storeCape(json.cape || null);
-      if (json.background) {
-        const blob = await (await fetch(json.background)).blob();
-        await saveBackgroundFile(blob);
-        await uploadBackground(blob).catch(() => {});
+      if (bg) {
+        await saveBackgroundFile(bg);
+        await uploadBackground(bg).catch(() => {});
       }
       this.saveAndReload();
     } catch (e) { this.toast(`Could not import: ${e.message}`, true); }
@@ -834,6 +884,9 @@ class App {
       if (e.target.tagName === 'INPUT') return;
       if (e.key === 'h' || e.key === 'H') document.body.classList.toggle('hide-ui');
       if (e.key === 'c' || e.key === 'C') this.calibrate();
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      const pose = POSES.find((p) => this.settings.poses.keys[p.id] && this.settings.poses.keys[p.id] === e.key.toLowerCase());
+      if (pose) this.togglePose(pose.id);
     });
   }
   status(text, level = 'ok', quiet = false) {

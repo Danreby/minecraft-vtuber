@@ -1,7 +1,8 @@
 // Gaze from MediaPipe's face points: where each iris sits between the two corners of its eye.
 // The face landmarker returns 478 points; 468 and 473 are the iris centres.
 
-// [corner on the image left, corner on the image right, iris centre] for each eye.
+// [corner on the image left, corner on the image right, iris centre] for each eye:
+// the subject's own right eye, then their left one.
 const EYES = [[33, 133, 468], [362, 263, 473]];
 
 /**
@@ -33,4 +34,15 @@ export class GazeGate {
     else if (Math.abs(value) < back) this.state = 0;
     return this.state;
   }
+}
+
+/** The same for each eye alone: { L, R } (the subject's own left / right eye), or null. For one-eye tracking. */
+export function irisOffsets(lm) {
+  if (!lm || lm.length < 478) return null;
+  const [R, L] = EYES.map(([a, b, i]) => {
+    const A = lm[a], B = lm[b], I = lm[i];
+    const dx = B.x - A.x, dy = B.y - A.y, len2 = dx * dx + dy * dy;
+    return len2 > 0 ? (((I.x - A.x) * dx + (I.y - A.y) * dy) / len2) * 2 - 1 : null;
+  });
+  return L === null || R === null ? null : { L, R };
 }

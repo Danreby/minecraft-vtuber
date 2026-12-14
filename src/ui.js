@@ -1,5 +1,6 @@
 // Settings panel (lil-gui). Every change writes into app.settings and calls back into the app.
 import GUI from 'lil-gui';
+import { POSES } from './poses.js';
 
 export function buildGui(app) {
   const s = app.settings;
@@ -39,6 +40,8 @@ export function buildGui(app) {
   fModel.add(s.model, 'showLegs').name('Show legs').onChange(rebuild);
   fModel.add(s.model, 'elbows').name('Bendable elbows').onChange(rebuild);
   fModel.add(s.model, 'elbowRow', 1, 10, 1).name('Elbow joint row (0 = shoulder)').onChange(rebuild);
+  fModel.add(s.model, 'hair').name('Hair motion (head outer layer)').onChange(rebuild);
+  fModel.add(s.model, 'hairAmount', 0, 3, 0.05).name('Hair motion amount').onChange(save);
   fModel.add(s.model, 'scale', 0.3, 3, 0.01).name('Model scale').onChange(rebuild);
 
   // ---- Faces
@@ -80,6 +83,7 @@ export function buildGui(app) {
   fMic.add(s.audio, 'faceQuiet', 0.02, 0.9, 0.01).name('Face: talking threshold').onChange(save);
   fMic.add(s.audio, 'faceLoud', 0.05, 1, 0.01).name('Face: wide-open threshold').onChange(save);
   fMic.add(s.audio, 'holdMs', 0, 500, 10).name('Keep mouth open (ms)').onChange(save);
+  fMic.add(s.audio, 'mouthOff').name('Disable mouth (never opens)').onChange(save);
   fMic.add(s.audio, 'noiseSuppression').name('Noise suppression').onChange(() => { save(); if (app.mic.running) app.startMic(); });
 
   // ---- Tracking
@@ -107,8 +111,15 @@ export function buildGui(app) {
   fTrack.add(s.tracking, 'eyes').name('Move the irises (eye tracking)').onChange(save);
   fTrack.add(s.tracking, 'gazeSensitivity', 0.5, 2.5, 0.05).name('Eye sensitivity').onChange(save);
   fTrack.add(s.tracking, 'gazeInvert').name('Swap eye left/right').onChange(save);
-  fTrack.add(s.tracking, 'winks').name('Separate eyes (winks)').onChange(save);
+  const winksCtrl = fTrack.add(s.tracking, 'winks').name('Separate eyes (winks)').onChange(save);
   fTrack.add(s.tracking, 'eyelids').name('Half-closed eyelids').onChange(save);
+  fTrack.add(s.tracking, 'detectBlinks').name('Detect my blinks').onChange(save);
+  fTrack.add(s.tracking, 'autoBlink').name('Auto-blink every few seconds').onChange(save);
+  // For people with one eye: it drives both of the avatar's eyes, so there are no separate winks to track.
+  const oneEye = () => winksCtrl.disable(!!s.accessibility.oneEye);
+  fTrack.add(s.accessibility, 'oneEye', { 'Both eyes': '', 'My left eye only': 'left', 'My right eye only': 'right' })
+    .name('Eye tracking (one eye)').onChange(() => { oneEye(); save(); });
+  oneEye();
 
   // ---- Arms
   const fArms = gui.addFolder('Arm & hand tracking');
@@ -137,6 +148,26 @@ export function buildGui(app) {
   fLegs.add(s.legs, 'smoothing', 0, 0.95, 0.01).name('Leg smoothing').onChange(save);
   fLegs.add(s.legs, 'minVisibility', 0.2, 0.95, 0.01).name('Visibility needed').onChange(save);
   fLegs.close();
+
+  // ---- Preset poses (keys 1-8 by default)
+  const fPoses = gui.addFolder('Preset poses');
+  const poseButtons = POSES.map((p) => fPoses.add({ go: () => app.togglePose(p.id) }, 'go'));
+  app.updatePoseButtons = () => poseButtons.forEach((c, i) => {
+    const p = POSES[i], key = s.poses.keys[p.id];
+    c.name(`${app.poses.active === p.id ? 'Stop: ' : ''}${p.label}${key ? `  [${key.toUpperCase()}]` : ''}`);
+  });
+  const fKeys = fPoses.addFolder('Change keys (H and C are taken)');
+  for (const p of POSES) {
+    const ctrl = fKeys.add(s.poses.keys, p.id).name(p.label).onFinishChange((v) => {
+      let k = String(v ?? '').trim().slice(-1).toLowerCase();
+      if (k === 'h' || k === 'c') { app.toast(`${k.toUpperCase()} is already used (H hides the panel, C calibrates)`, true); k = ''; }
+      s.poses.keys[p.id] = k;
+      ctrl.updateDisplay(); app.updatePoseButtons(); save();
+    });
+  }
+  fKeys.close();
+  app.updatePoseButtons();
+  fPoses.close();
   // ---- Animation
   const fAnim = gui.addFolder('Idle animation');
   fAnim.add(s.animation, 'breathing', 0, 3, 0.05).name('Breathing').onChange(save);
@@ -155,6 +186,7 @@ export function buildGui(app) {
   fLight.addColor(s.lighting, 'groundColor').name('Ground bounce colour').onChange(relight);
   fLight.add(s.lighting, 'hemiIntensity', 0, 3, 0.01).name('Sky/ground intensity').onChange(relight);
   fLight.add(s.lighting, 'shadows').name('Shadows').onChange(relight);
+  fLight.add(s.lighting, 'shadowStrength', 0, 1, 0.01).name('Shadow strength').onChange(relight);
   fLight.add(s.lighting, 'showHelpers').name('Show light positions').onChange(relight);
   fLight.add({ add: () => addLight('directional') }, 'add').name('＋ Add directional light');
   fLight.add({ add: () => addLight('point') }, 'add').name('＋ Add point light');
@@ -201,6 +233,10 @@ export function buildGui(app) {
   fScene.add({ v: () => app.setView('head') }, 'v').name('📷 Head close-up');
   fScene.add({ v: () => app.setView('upper') }, 'v').name('📷 Upper body');
   fScene.add({ v: () => app.setView('full') }, 'v').name('📷 Full body');
+  app.followCtrl = fScene.add(s.scene, 'follow').name('Camera follows your face').onChange((v) => {
+    if (v) app.anchorFollow(); else s.scene.camera = app.stage.getCamera();
+    rescene();
+  });
   fScene.add(s.scene, 'lockCamera').name('Lock camera (no drag)').onChange(rescene);
   fScene.close();
 

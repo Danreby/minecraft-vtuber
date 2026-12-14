@@ -141,6 +141,7 @@ function buildPart(def, skin, opts) {
   }
 
   // ---- Outer layer (hat / jacket / sleeves / trousers).
+  const outerStart = buf.pos.length / 3;
   if (opts.showOuter) {
     const [ou, ov] = def.outer.map((v) => v * s);
     const t = opts.outerThickness;
@@ -173,7 +174,9 @@ function buildPart(def, skin, opts) {
       }
     }
   }
-  return buf.toGeometry();
+  const geo = buf.toGeometry();
+  geo.userData.outerStart = outerStart;   // vertices from here on are the outer layer (see addHairSkin)
+  return geo;
 }
 
 /**
@@ -196,6 +199,38 @@ function addElbowSkin(geo, splitY) {
 // turned around, so the texture's front (the design) faces away from the back.
 const CAPE_DEF = { size: [10, 16, 1], uv: [0, 0], outer: [0, 0], min: [-5, -16, 0], inflate: 0 };
 const DEG = Math.PI / 180;
+
+/**
+ * Hair: the head's base layer follows a fixed bone (0). The outer layer hangs from a chain of
+ * bones that starts at the top of the head (bone 1) and goes down one pixel row per bone, each
+ * vertex blended between the two nearest. Every chain bone bends a little, so the lower a
+ * pixel is, the further it trails.
+ */
+const HAIR_ROWS = 8;
+function addHairSkin(geo) {
+  const pos = geo.attributes.position, start = geo.userData.outerStart;
+  const idx = new Uint16Array(pos.count * 4), w = new Float32Array(pos.count * 4);
+  for (let i = 0; i < pos.count; i++) {
+    if (i < start) { w[i * 4] = 1; continue; }
+    const r = THREE.MathUtils.clamp(HAIR_ROWS - pos.getY(i), 0, HAIR_ROWS);   // rows below the top of the head
+    const k = Math.min(Math.floor(r), HAIR_ROWS - 1), f = r - k;
+    idx[i * 4] = 1 + k; idx[i * 4 + 1] = 2 + k;
+    w[i * 4] = 1 - f; w[i * 4 + 1] = f;
+  }
+  geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(idx, 4));
+  geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(w, 4));
+}
+// How the hair trails the head: spring stiffness (rad/s) and damping ratio (< 1 overshoots a little).
+const HAIR_SPRING = 12, HAIR_DAMPING = 0.4;
+
+/** Skins mesh to bones (children of mesh) in their current pose, which becomes the rest pose. */
+function bindSkin(mesh, group, bones) {
+  mesh.frustumCulled = false;
+  group.add(mesh);
+  group.updateMatrixWorld(true);
+  mesh.bind(new THREE.Skeleton(bones));
+  group.remove(mesh);
+}
 
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 const _elbowIdle = new THREE.Quaternion();
@@ -253,6 +288,7 @@ export class Avatar {
     const splitY = (this.splitY = 1.5 - row);     // middle of the joint row
     this.elbows = {};
     this.knees = {};
+    this.hairBones = null;
     for (const [name, def] of Object.entries(defs)) {
       const old = this.meshes[name];
       if (old) { if (name !== 'head') old.geometry.dispose(); old.parent.remove(old); }
@@ -277,6 +313,19 @@ export class Avatar {
         this.groups[name].remove(mesh);
         if (isArm) this.elbows[name === 'leftArm' ? 'left' : 'right'] = joint;
         if (isLeg) this.knees[name === 'leftLeg' ? 'left' : 'right'] = joint;
+      } else if (name === 'head' && m.hair) {
+        // The head's geometry comes later (setFace), with addHairSkin's weights for these bones.
+        mesh = new THREE.SkinnedMesh(geo, this.material);
+        const bones = [new THREE.Bone()];
+        mesh.add(bones[0]);
+        for (let j = 0; j <= HAIR_ROWS; j++) {
+          const b = new THREE.Bone();
+          b.position.y = j ? -1 : HAIR_ROWS;    // the chain starts at the top of the head
+          (j ? bones[j] : mesh).add(b);
+          bones.push(b);
+        }
+        bindSkin(mesh, this.groups.head, bones);
+        this.hairBones = bones.slice(2);        // every chain bone below the top one bends
       } else {
         mesh = new THREE.Mesh(geo, this.material);
       }
@@ -381,6 +430,7 @@ export class Avatar {
     if (!geo) {
       const data = composeState(this.skin, this.settings, state);
       geo = buildPart(this.headDef, { ...this.skin, data }, this.opts);
+      if (this.hairBones) addHairSkin(geo);
       this.faceCache.set(key, geo);
     }
     this.meshes.head.geometry = geo;
@@ -568,15 +618,39 @@ g.head.quaternion.copy(_headQ);
     this.setFace(shut
       ? { eyeR: shut.R ?? pose.blinkR, eyeL: shut.L ?? pose.blinkL, mouth: pose.mouthLevel, gaze: pose.gaze }
       : { eyeR: pose.blinkR, eyeL: pose.blinkL, mouth: pose.mouthLevel, gaze: pose.gaze });
+    // Hair motion: the outer layer trails the head (see updateHair).
+    if (this.hairBones) this.updateHair(pose, settings.model.hairAmount);
+  }
+
+  /**
+   * Hair hangs from the top of the head: a springy copy of the head's rotation trails the real
+   * one, and the difference bends the hair, so it leans away from each turn or nod and settles.
+   */
+  updateHair(pose, amount) {
+    const target = [pose.headPitch, pose.headYaw, pose.headRoll + pose.lean];
+    const h = (this.hair ||= { t: 0, x: [0, 0, 0], v: [0, 0, 0] });
+    const dt = pose.t - h.t;
+    h.t = pose.t;
+    if (!(dt > 0 && dt < 0.25)) { h.x = [...target]; h.v = [0, 0, 0]; }   // first frame, or back after a pause: at rest
+    else for (let left = dt; left > 1e-6; left -= 1 / 120) {             // small steps keep the spring stable at low FPS
+      const s = Math.min(left, 1 / 120);
+      for (let a = 0; a < 3; a++) {
+        h.v[a] += (HAIR_SPRING ** 2 * (target[a] - h.x[a]) - 2 * HAIR_DAMPING * HAIR_SPRING * h.v[a]) * s;
+        h.x[a] += h.v[a] * s;
+      }
+    }
+    // At amount 1 the bottom row leans at most ~17°; the bend is shared out along the chain.
+    const bend = (a) => THREE.MathUtils.clamp(h.x[a] - target[a], -0.6, 0.6) * 0.5 * amount / this.hairBones.length;
+    for (const b of this.hairBones) b.rotation.set(bend(0), bend(1), bend(2), 'YXZ');
   }
 
 
   /** Place the nametag in world space. Must run after update() and before render(). */
   updateNametag(camera, settings) {
     const n = settings.nametag;
-    // Override text if set, otherwise the Minecraft username from the Skin section, otherwise "Player".
-    const text = n?.text?.trim() || settings.skin.username?.trim() || 'Player';
     if (!n?.enabled) { this.nametag.group.visible = false; return; }
+    // The typed name; else a username from settings imported from the website version; else "Player".
+    const text = n.text?.trim() || settings.skin.username?.trim() || 'Player';
     this.nametag.group.visible = true;
     this.nametag.setText(text, {
       fontSize: n.fontSize, color: n.color, bgColor: n.bgColor,

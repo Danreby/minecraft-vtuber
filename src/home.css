@@ -143,3 +143,19 @@ body.overlay-mode #home { display: none !important; }
 .home-slider label output { color: var(--text-3); font-variant-numeric: tabular-nums; font-size: 11px; }
 #home input[type="range"]:disabled { opacity: .4; }
 @media (prefers-reduced-motion: reduce) { .home-adjust > summary::after { transition: none; } }
+
+/* ---- Poses */
+.home-poses { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+#home button.home-pose {
+  position: relative; height: 40px; padding: 0 4px; white-space: normal;
+  background: var(--field); border-color: var(--line);
+  font-size: 11.5px; line-height: 1.15; color: var(--text-2); text-wrap: balance;
+}
+#home button.home-pose:hover:not(:disabled) { background: var(--widget); color: var(--text); }
+#home button.home-pose[aria-pressed="true"] { background: var(--teal-deep); border-color: var(--teal); color: #e9fffa; }
+.home-pose kbd {
+  position: absolute; top: 2px; right: 3px;
+  font: 600 9.5px/1 ui-monospace, Consolas, monospace; color: var(--text-3);
+}
+.home-pose kbd:empty { display: none; }
+.home-pose[aria-pressed="true"] kbd { color: #b9efe5; }
