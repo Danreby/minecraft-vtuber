@@ -4,7 +4,7 @@ import { LoadPause } from './load-pause.js';
 import * as THREE from 'three';
 import { OneEuro, stabilityToMinCutoff, responseToBeta } from './filters.js';
 import { BlinkDetector } from './blink.js';
-import { irisOffset, GazeGate } from './gaze.js';
+import { irisOffset, irisOffsets, GazeGate } from './gaze.js';
 import { effectiveThreshold } from './blink.js';
 
 const WASM = '/node_modules/@mediapipe/tasks-vision/wasm';
@@ -15,6 +15,25 @@ const POSE_REMOTE = (q) => `https://storage.googleapis.com/mediapipe-models/pose
 const HAND_LOCAL = '/models/hand_landmarker.task';
 const HAND_REMOTE = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 const exists = (url) => fetch(url, { method: 'HEAD' }).then((r) => r.ok).catch(() => false);
+
+/**
+ * The tracking engine (~10 MB of WebAssembly), downloaded once per page and shared. Without this
+ * every tracker (face, body, a CPU fallback, each change of body-tracker quality) fetches it
+ * again, and private windows and phones often don't cache a file this big, so each fetch
+ * is a full download.
+ */
+async function shareWasm(fileset) {
+  if (typeof fileset?.wasmBinaryPath !== 'string' || fileset.wasmBinaryPath.startsWith('blob:')) return fileset;
+  try {
+    const res = await fetch(fileset.wasmBinaryPath);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = new Blob([await res.arrayBuffer()], { type: 'application/wasm' });
+    return { ...fileset, wasmBinaryPath: URL.createObjectURL(blob) };
+  } catch (e) {
+    console.warn('Could not preload the tracking engine; each tracker will load it', e);
+    return fileset;
+  }
+}
 
 export class FaceTracker {
   constructor(video) {
@@ -96,7 +115,7 @@ export class FaceTracker {
   }
 
   async initMain(model) {
-    const fileset = (this.fileset = await FilesetResolver.forVisionTasks(WASM));
+    const fileset = (this.fileset = await shareWasm(await FilesetResolver.forVisionTasks(WASM)));
     const opts = (path, delegate) => ({
       baseOptions: { modelAssetPath: path, delegate },
       runningMode: 'VIDEO',
@@ -433,6 +452,7 @@ export class FaceTracker {
     this._m.decompose(this._p, this._q, this._s);
     this._e.setFromQuaternion(this._q, 'YXZ');
     const bs = face.blendshapes;
+    const irises = irisOffsets(face.landmarks);
     this.raw = {
       t: this.sampleT,                                      // capture time, ms
       yaw: this._e.y, pitch: this._e.x, roll: this._e.z,
@@ -442,9 +462,23 @@ export class FaceTracker {
       gaze: irisOffset(face.landmarks),                     // irises in their eyes, image-right positive (null: no iris points)
       // Up/down from the look blendshapes: down positive. (The iris points barely move vertically.)
       gazeY: ((bs.eyeLookDownLeft ?? 0) + (bs.eyeLookDownRight ?? 0) - (bs.eyeLookUpLeft ?? 0) - (bs.eyeLookUpRight ?? 0)) / 2,
+      // Each eye alone, for one-eye tracking (accessibility): iris offsets and look up/down.
+      gazeL: irises?.L ?? null, gazeR: irises?.R ?? null,
+      gazeYL: (bs.eyeLookDownLeft ?? 0) - (bs.eyeLookUpLeft ?? 0), gazeYR: (bs.eyeLookDownRight ?? 0) - (bs.eyeLookUpRight ?? 0),
     };
     this.lastSeen = now;
   }
+}
+
+/**
+ * For someone with one eye: v (a measurement or the calibrated neutral) with both eyes read from
+ * that one. eye: 'left' | 'right' (your own) | '' for both. The other eye is ignored.
+ */
+export function eyeValues(v, eye) {
+  if (!v || (eye !== 'left' && eye !== 'right')) return v;
+  const e = eye === 'left' ? 'L' : 'R';
+  // ?? : a calibration saved before one-eye tracking only has the two-eye values.
+  return { ...v, blinkL: v[`blink${e}`], blinkR: v[`blink${e}`], gaze: v[`gaze${e}`] ?? v.gaze, gazeY: v[`gazeY${e}`] ?? v.gazeY };
 }
 
 /** Turns raw tracker output into a smoothed avatar pose. */
@@ -494,6 +528,9 @@ export class PoseFilter {
     const tr = settings.tracking;
     const p = this.pose;
     p.t += dt;
+    // One eye (accessibility): that eye drives blinks, lids and gaze for both of the avatar's eyes.
+    const eye = settings.accessibility?.oneEye;
+    raw = eyeValues(raw, eye);
 
     // At extreme angles MediaPipe sometimes returns one or two wildly wrong poses
     // just before losing the face. Ignore sudden jumps unless they persist.
@@ -542,7 +579,7 @@ export class PoseFilter {
 
     let target, returning = false;
     if (good) {
-      const n = tr.neutral, k = tr.headSensitivity, m = tr.mirror ? -1 : 1;
+      const n = eyeValues(tr.neutral, eye), k = tr.headSensitivity, m = tr.mirror ? -1 : 1;
       const clamp = (v, a) => Math.max(-a, Math.min(a, v));
       // Prediction: the filters below make the head lag (~0.1 s); aim ahead along its speed. Slow
       // drifts (under 0.3 rad/s, i.e. noise and tiny moves) are not projected, so a still head stays still.
@@ -569,7 +606,8 @@ export class PoseFilter {
       // Blinks: snap, no smoothing, with hysteresis and the calibrated open-eye base.
       // Positive raw pitch is looking down, which inflates the blink score (see blink.js).
       // Mirror swaps which avatar eye responds.
-      const base = tr.blinkBase || { L: 0, R: 0 };
+      const b0 = tr.blinkBase || { L: 0, R: 0 };
+      const base = eye === 'left' ? { L: b0.L, R: b0.L } : eye === 'right' ? { L: b0.R, R: b0.R } : b0;
       const opts = (b) => ({ threshold: tr.blinkThreshold, base: b, pitchDelta: -(raw.pitch - n.pitch) });
       let L, R;
       if (tr.winks) { L = this.blink.L.update(raw.blinkL, opts(base.L)); R = this.blink.R.update(raw.blinkR, opts(base.R)); }
@@ -584,6 +622,7 @@ export class PoseFilter {
       let lidL, lidR;
       if (tr.winks) { lidL = lid(this.lidVal.L, base.L, L); lidR = lid(this.lidVal.R, base.R, R); }
       else lidL = lidR = lid((this.lidVal.L + this.lidVal.R) / 2, (base.L + base.R) / 2, L);
+      if (tr.detectBlinks === false) { L = R = false; lidL = lidR = 0; }   // only auto-blink and poses close the eyes
       if (tr.mirror) { [L, R] = [R, L]; [lidL, lidR] = [lidR, lidL]; }
       p.blinkL = L; p.blinkR = R; p.lidL = lidL; p.lidR = lidR;
       // Gaze. While an eye is shut its iris points jump around: keep looking where it was.

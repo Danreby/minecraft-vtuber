@@ -34,7 +34,6 @@
       "server.js",
       "index.html",
       "src/**",
-      "assets/**",
       "models/**",
       "electron/**",
       "package.json",

@@ -1,8 +1,15 @@
-// Tela Início: guided setup in Portuguese (skin, camera, mic, Streamlabs) on the left.
+// Tela Início: guided setup in Portuguese (skin, camera, mic, items, poses, Streamlabs) on the left.
 // The full lil-gui panel is still there behind "Avançado". Never shown on /overlay.
 import { FaceTracker } from './tracking.js';
 import { Mic } from './audio.js';
 import { ITEMS_HTML, mountItems } from './home-items.js';
+import { POSES } from './poses.js';
+
+/** The built-in poses' names on the Início screen. */
+const POSE_NAMES = {
+  wave: 'Acenar', behindHead: 'Susto', cheer: 'Comemorar', heart: 'Coração',
+  think: 'Pensando', facepalm: 'Mão na testa', shrug: 'Sei lá', clap: 'Aplaudir',
+};
 
 /** Performance tiers: what each choice in the footer sets. */
 export const PERF_TIERS = {
@@ -81,6 +88,12 @@ export function buildHome(app) {
       </div>
     </section>
 ${ITEMS_HTML}
+
+    <section class="home-step" data-step="poses">
+      <div class="home-step-head"><h2>Poses</h2><span class="home-state" id="home-pose-state"></span></div>
+      <div class="home-poses" id="home-poses" role="group" aria-label="Poses prontas"></div>
+      <p class="home-note">Clique de novo para soltar. No teclado, a tecla aparece no canto de cada botão.</p>
+    </section>
 
     <section class="home-step" data-step="obs">
       <div class="home-step-head"><h2 translate="no">Streamlabs</h2><span class="home-state" id="home-obs-state"></span></div>
@@ -252,8 +265,25 @@ ${ITEMS_HTML}
     el.textContent = text;
   }
 
+  // ---- Poses: one button per built-in pose; the avatar holds it until pressed again.
+  const poseList = $('home-poses');
+  poseList.innerHTML = POSES.map((p) => `<button type="button" class="home-pose" data-pose="${p.id}" aria-pressed="false"><span>${POSE_NAMES[p.id] || p.short}</span><kbd></kbd></button>`).join('');
+  poseList.addEventListener('click', (e) => { const id = e.target.closest('[data-pose]')?.dataset.pose; if (id) app.togglePose(id); });
+  const drawPoses = () => {
+    for (const b of poseList.children) {
+      const on = app.poses.active === b.dataset.pose, key = s.poses.keys[b.dataset.pose];
+      b.setAttribute('aria-pressed', String(on));
+      const k = b.querySelector('kbd');
+      if (k.textContent !== (key || '').toUpperCase()) k.textContent = (key || '').toUpperCase();
+    }
+    const active = POSES.find((p) => p.id === app.poses.active);
+    setState('home-pose-state', active ? 'ok' : 'off', active ? POSE_NAMES[active.id] || active.short : 'Nenhuma');
+  };
+  app.homePoses = drawPoses;
+
   function refresh() {
     itemsStep.refresh();
+    drawPoses();
     drawFace();
     const custom = !!(app.skin && localStorage.getItem('mcvt.skin.v1'));
     setState('home-skin-state', custom ? 'ok' : 'off', custom ? 'Carregada' : 'Skin padrão');

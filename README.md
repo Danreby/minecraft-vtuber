@@ -45,6 +45,17 @@ O detector de mãos só carrega quando há um item de mão escolhido. Ele custa 
 
 Se o item aparecer com a mão aberta, ou não aparecer com o punho fechado, ajuste em Avançado → Arm & hand tracking → **Closed hand: fist needed**. Subir o valor faz o app aceitar uma mão menos fechada.
 
+### Poses prontas
+
+A seção **Poses** do Início tem oito poses: acenar, susto, comemorar, coração, pensando, mão na testa, sei lá e aplaudir. Clique numa para o modelo fazer a pose e clique de novo para soltar. No teclado, as teclas 1 a 8 fazem o mesmo. Para trocar as teclas, vá em Avançado → Preset poses → Change keys. A pose também aparece no Streamlabs.
+
+Outras opções do projeto original ficam no painel Avançado:
+- **Model → Hair motion:** a camada de fora da cabeça (cabelo, chapéu) balança um pouco quando você vira a cabeça.
+- **Face tracking → Eye tracking (one eye):** para quem tem um olho só. Esse olho controla as piscadas e o olhar dos dois olhos do modelo. Calibre de novo depois de mudar.
+- **Face tracking → Detect my blinks** e **Auto-blink every few seconds:** desliga as piscadas da câmera e liga uma piscada automática.
+- **Mouth → Disable mouth:** a boca nunca abre.
+- **Scene & camera → Camera follows your face:** a câmera gira junto com a cabeça.
+
 ### Adicionar ao Streamlabs Desktop
 
 1. Em Fontes, clique em **+** e escolha **Navegador**.
@@ -197,6 +208,7 @@ The webcam and mic turn back on automatically if they were on last time. Use *Sa
 - `src/sync.js`: shared state and the live link between the control page and OBS overlays
 - `server.js`: local web server; stores shared state in `data/` and relays tracking to overlays over a WebSocket
 - `src/ui.js`: the settings panel
+- `src/poses.js`: the built-in poses (wave, cheer, ...) blended over tracking
 - `src/nametag.js`: the nametag above the head
-- `assets/fonts/Monocraft.ttf`: the Minecraft-style nametag font, [Monocraft](https://github.com/IdreesInc/Monocraft) by Idrees Hassan, licensed under the SIL Open Font License 1.1 (see `assets/fonts/Monocraft-LICENSE.txt`)
+- `src/fonts/Monocraft.ttf`: the Minecraft-style nametag font, [Monocraft](https://github.com/IdreesInc/Monocraft) by Idrees Hassan, licensed under the SIL Open Font License 1.1 (see `src/fonts/Monocraft-LICENSE.txt`)
 - `models/*.task`: the face and body tracking models. They're not in git; if they're missing the app downloads them from Google

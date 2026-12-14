@@ -32,7 +32,7 @@ const TYPES = {
 };
 // Only these parts of the project folder are served. Everything else (data/, .git/,
 // package.json, server.js…) is not reachable over HTTP.
-const PUBLIC = ['index.html', 'src/', 'assets/', 'models/', 'node_modules/'];
+const PUBLIC = ['index.html', 'src/', 'models/', 'node_modules/'];
 const MAX_BACKGROUND = 200e6;
 
 function send(res, code, body = '', type = 'text/plain') {
