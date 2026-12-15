@@ -20,12 +20,14 @@ export const DEFAULTS = () => ({
     name: '',
     show: true,
     tilt: 6,                 // degrees the cape hangs away from the back
+    thickness: 1,            // MC pixels deep (vanilla: 1)
     physics: 1.0,            // 0 = stiff, higher = swings more
   },
   model: {
     voxelSize: 1.0,          // 1 = solid blocks, < 1 = gaps between voxels
     floatingEyes: true,      // irises glide inside the eyes (off: they jump a pixel, as painted faces)
     showOuter: true,
+    transparent: true,       // transparent base-layer pixels leave holes (Minecraft draws them opaque)
     outerStyle: 'voxel',     // voxel (3D layers) | flat (vanilla)
     outerThickness: 0.75,    // in Minecraft pixels
     shading: 'lit',          // lit | unlit

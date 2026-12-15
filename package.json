@@ -37,6 +37,7 @@
       "models/**",
       "electron/**",
       "package.json",
+      "LICENSE",
       "node_modules/**",
       "!node_modules/electron{,-builder,-publish,-winstaller}/**",
       "!node_modules/playwright{,-core}/**",

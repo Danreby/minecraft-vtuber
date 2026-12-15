@@ -641,7 +641,7 @@ class App {
     catch (e) {
       if (/Not a Minecraft skin/.test(e.message)) {
         // Cape-only formats (46×22, 22×17) aren't skins; 64×32 capes need the cape button.
-        try { return this.setCape(await capeFromFile(file), 'custom', file.name.replace(/\.png$/i, '')); } catch {}
+        if (file.type === 'image/png') try { return this.setCape(await capeFromFile(file), 'custom', file.name.replace(/\.png$/i, '')); } catch {}
         return this.setBackgroundFile(file);
       }
       this.toast(e.message, true);
@@ -857,10 +857,11 @@ class App {
       if (json.skin && !/^data:image\/png;base64,/.test(json.skin)) throw new Error('the skin in this file is not an embedded PNG');
       if (json.background && !/^data:(image|video)\//.test(json.background)) throw new Error('the background in this file is not embedded');
       const skin = json.skin ? await skinFromDataURL(json.skin) : null;
+      const cape = json.cape ? await capeFromDataURL(json.cape) : null;
       const bg = json.background ? await (await fetch(json.background)).blob() : null;
       Object.assign(this.settings, mergeImported(json.settings ?? json));
       if (skin) { this.skin = skin; storeSkin(skin.dataURL); }
-      if ('cape' in json) storeCape(json.cape || null);
+      if ('cape' in json) storeCape(cape?.dataURL ?? null);
       if (bg) {
         await saveBackgroundFile(bg);
         await uploadBackground(bg).catch(() => {});
