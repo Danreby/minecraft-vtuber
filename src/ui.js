@@ -136,7 +136,8 @@ export function buildGui(app) {
   fArms.add(s.arms, 'stability', 0, 1, 0.01).name('Arm stability (steady at rest)').onChange(save);
   fArms.add(s.arms, 'response', 0, 1, 0.01).name('Arm response (fast moves)').onChange(save);
   fArms.add(s.arms, 'smoothing', 0, 0.95, 0.01).name('Extra arm smoothing').onChange(save);
-  fArms.add(s.arms, 'minVisibility', 0.2, 0.95, 0.01).name('Visibility needed').onChange(save);
+  fArms.add(s.arms, 'onlyMine').name('Only the body under my face').onChange(save);
+  fArms.add(s.arms, 'minVisibility', 0.2, 0.95, 0.01).name('Visibility needed (higher: stricter)').onChange(save);
   // items is replaced when a PNG is removed, so read it through the app each time.
   const fist = { get v() { return app.settings.items.handThreshold; }, set v(x) { app.settings.items.handThreshold = x; } };
   fArms.add(fist, 'v', 0.9, 2, 0.05).name('Closed hand: fist needed (higher = looser)').onChange(save);
@@ -148,7 +149,7 @@ export function buildGui(app) {
   fLegs.add(s.legs, 'enabled').name('Track legs').onChange(reLegs);
   fLegs.add(s.legs, 'quality', { 'Lite (fast)': 'lite', 'Full (more accurate)': 'full' }).name('Body tracker').onChange(reLegs);
   fLegs.add(s.legs, 'smoothing', 0, 0.95, 0.01).name('Leg smoothing').onChange(save);
-  fLegs.add(s.legs, 'minVisibility', 0.2, 0.95, 0.01).name('Visibility needed').onChange(save);
+  fLegs.add(s.legs, 'minVisibility', 0.2, 0.95, 0.01).name('Visibility needed (higher: stricter)').onChange(save);
   fLegs.close();
 
   // ---- Preset poses (keys 1-9, 0, - and = by default)

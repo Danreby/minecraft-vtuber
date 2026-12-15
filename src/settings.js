@@ -99,7 +99,8 @@ export const DEFAULTS = () => ({
     stability: 0.7,          // One Euro on the arm landmarks, like tracking.stability
     response: 0.3,
     minVisibility: 0.6,      // below this an arm counts as out of view -> idle pose
-  },  
+    onlyMine: true,          // ignore bodies that don't belong to the tracked face
+  },
   legs: {
     enabled: false,
     quality: 'lite',
