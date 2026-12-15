@@ -58,12 +58,12 @@ function srgb(r, g, b) { _c.setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpa
 class GeoBuffer {
   constructor() { this.pos = []; this.nor = []; this.col = []; this.idx = []; }
   // One axis-aligned face of a box centred at c with half-sizes hs.
-  boxFace(c, hs, axis, sign, color, flip = false) {
+  boxFace(c, hs, axis, sign, color) {
     const a1 = (axis + 1) % 3, a2 = (axis + 2) % 3;
     const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
-    if ((sign < 0) !== flip) corners.reverse();
+    if (sign < 0) corners.reverse();
     const base = this.pos.length / 3;
-    const n = [0, 0, 0]; n[axis] = flip ? -sign : sign;
+    const n = [0, 0, 0]; n[axis] = sign;
     for (const [s1, s2] of corners) {
       const p = [c[0], c[1], c[2]];
       p[axis] += sign * hs[axis];
@@ -88,7 +88,7 @@ class GeoBuffer {
 }
 
 /** Builds base + outer layer geometry for one body part. */
-function buildPart(def, skin, opts) {
+export function buildPart(def, skin, opts) {
   const s = skin.scale, e = 1 / s;               // texels per MC pixel, MC pixels per texel
   const [W, H, D] = def.size.map((v) => v * s);  // grid size in texels
   const dims = def.size;                           // size in world units
@@ -100,12 +100,15 @@ function buildPart(def, skin, opts) {
   const specs = faceSpecs(W, H, D);
 
   // ---- Base layer: one voxel per surface cell, each face coloured by its own texture pixel.
+  // Transparent pixels (opts.transparent) leave a hole; Minecraft itself draws the base layer opaque.
+  // Through a hole you see the inside of the part: the materials draw both sides of every face.
   const cells = new Map();
-  let avg = [0, 0, 0], n = 0;
+  let avg = [0, 0, 0], n = 0, holes = false;
   const [bu, bv] = def.uv.map((v) => v * s);
   for (const f of specs) {
     for (let j = 0; j < f.rows; j++) for (let i = 0; i < f.cols; i++) {
-      const [r, g, b] = px(bu + f.su + i, bv + f.sv + j);
+      const [r, g, b, a] = px(bu + f.su + i, bv + f.sv + j);
+      if (opts.transparent && a < 128) { holes = true; continue; }
       const cell = f.cell(i, j);
       const key = cell[0] + W * (cell[1] + H * cell[2]);
       let entry = cells.get(key);
@@ -127,8 +130,8 @@ function buildPart(def, skin, opts) {
       buf.boxFace(c, hsBase, axis, sign, faces[other]);
     }
   }
-  // Dark core so gaps between voxels don't show through the part.
-  if (vs < 0.999) {
+  // Dark core so gaps between voxels don't show through the part. It would also fill holes, so not with those.
+  if (vs < 0.999 && !holes) {
     const core = srgb(avg[0] / n * 0.35, avg[1] / n * 0.35, avg[2] / n * 0.35);
     const lo = P0.map((v) => v + e * 0.5), hi = P0.map((v, a) => v + dims[a] - e * 0.5);
     // Jointed parts get two core pieces so the core bends at the elbow instead of cutting across it.
@@ -168,8 +171,7 @@ function buildPart(def, skin, opts) {
           hs[a1] = vs * e / 2 * k[a1]; hs[a2] = vs * e / 2 * k[a2];
           for (const ax of [a1, a2]) c[ax] = center[ax] + (c[ax] - center[ax]) * k[ax];
           c[f.axis] = surface + f.sign * inf;
-          buf.boxFace(c, hs, f.axis, f.sign, color);
-          buf.boxFace(c, hs, f.axis, f.sign, color, true);   // inside of the shell
+          buf.boxFace(c, hs, f.axis, f.sign, color);   // seen from inside too (double-sided materials)
         }
       }
     }
@@ -239,8 +241,11 @@ const _elbowIdle = new THREE.Quaternion();
 export class Avatar {
   constructor() {
     this.root = new THREE.Group();
-    this.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 });
-    this.unlitMaterial = new THREE.MeshBasicMaterial({ vertexColors: true });
+    // Double-sided: the insides of parts show through holes (transparent pixels) and inside the outer layer's shell.
+    // Shadows are still cast by the far sides only, as with one-sided materials: casting both makes lit faces speckle.
+    const sides = { side: THREE.DoubleSide, shadowSide: THREE.BackSide };
+    this.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0, ...sides });
+    this.unlitMaterial = new THREE.MeshBasicMaterial({ vertexColors: true, ...sides });
     this.groups = {
       rightLeg: new THREE.Group(), leftLeg: new THREE.Group(), torso: new THREE.Group(),
       body: new THREE.Group(), rightArm: new THREE.Group(), leftArm: new THREE.Group(), head: new THREE.Group(),
@@ -277,7 +282,7 @@ export class Avatar {
     const aw = this.slim ? 3 : 4;
     this.groups.rightArm.position.set(-4 - aw / 2, 10, 0);
     this.groups.leftArm.position.set(4 + aw / 2, 10, 0);
-    this.opts = { voxelSize: m.voxelSize, showOuter: m.showOuter, outerStyle: m.outerStyle, outerThickness: m.outerThickness };
+    this.opts = { voxelSize: m.voxelSize, showOuter: m.showOuter, outerStyle: m.outerStyle, outerThickness: m.outerThickness, transparent: m.transparent };
     this.headDef = defs.head;
     this.eyes = settings.model.floatingEyes !== false ? eyeLayout(skin, m.showOuter) : null;
     if (this.eyes && !this.eyes.eyes.length) this.eyes = null;   // eyes this skin can't move: pixel faces instead
@@ -376,8 +381,8 @@ export class Avatar {
     const sway = settings.animation.idleSway;
     // Outward angle: rest tilt + a gentle idle flutter + a kick when the body turns.
     const tx = c.tilt * DEG + Math.sin(t * 1.3) * 0.025 * sway * k + Math.min(Math.abs(yawVel) * 0.12 * k, 0.6);
-    // Sideways: trails behind turns, and stays hanging down when the body leans.
-    const tz = THREE.MathUtils.clamp(-yawVel * 0.1 * k, -0.5, 0.5) - g.torso.rotation.z * 0.85;
+    // Sideways: trails behind turns. The cape hangs off the torso, so it leans with the back.
+    const tz = THREE.MathUtils.clamp(-yawVel * 0.1 * k, -0.5, 0.5);
     if (k <= 0 || dt === 0) { sim.x = tx; sim.z = tz; sim.vx = sim.vz = 0; }
     else {
       const stiff = 60, damp = 9;
@@ -386,6 +391,8 @@ export class Avatar {
     }
     sim.x = Math.max(sim.x, 1 * DEG);   // never swing into the body
     g.cape.rotation.set(sim.x, 0, sim.z);
+    // Stretched rather than rebuilt: the texture layout assumes a 1-pixel-deep box. The front stays on the back.
+    this.meshes.cape.scale.z = Math.max(c.thickness ?? 1, 0.01);   // a scale of 0 breaks the lighting
   }
 
   applyMaterial(settings) {

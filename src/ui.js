@@ -25,6 +25,7 @@ export function buildGui(app) {
   fCape.add(s.cape, 'name').name('Wearing').disable().listen();
   fCape.add(s.cape, 'show').name('Show cape').onChange(save);
   fCape.add(s.cape, 'tilt', 0, 30, 0.5).name('Hang angle (°)').onChange(save);
+  fCape.add(s.cape, 'thickness', 0, 2, 0.05).name('Thickness (px)').onChange(save);
   fCape.add(s.cape, 'physics', 0, 3, 0.05).name('Swing (0 = stiff)').onChange(save);
   fCape.add({ remove: () => app.removeCape() }, 'remove').name('Remove cape');
 
@@ -33,6 +34,7 @@ export function buildGui(app) {
   fModel.add(s.model, 'voxelSize', 0.3, 1, 0.01).name('Voxel size').onFinishChange(rebuild).onChange(() => app.rebuildModel());
   fModel.add(s.model, 'showOuter').name('Outer layer (hat/jacket)').onChange(rebuild);
   fModel.add(s.model, 'floatingEyes').name('Floating eyes (irises + eyelids)').onChange(rebuild);
+  fModel.add(s.model, 'transparent').name('Transparent pixels').onChange(rebuild);
   fModel.add(s.model, 'outerStyle', { '3D voxels': 'voxel', 'Flat (vanilla)': 'flat' }).name('Outer layer style').onChange(rebuild);
   fModel.add(s.model, 'outerThickness', 0.25, 2, 0.05).name('Outer layer depth').onChange(() => app.rebuildModel()).onFinishChange(rebuild);
   fModel.add(s.model, 'shading', { 'Lit': 'lit', 'Unlit (flat colours)': 'unlit' }).name('Shading').onChange(rebuild);

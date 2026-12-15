@@ -45,21 +45,31 @@ export class CapePicker {
     none.querySelector('canvas').replaceWith(Object.assign(document.createElement('div'), { className: 'cp-icon', textContent: '∅' }));
     const up = this.tile('Upload your own', '64×32 PNG', () => this.app.pickCapeFile(), 'custom');
     up.querySelector('canvas').replaceWith(Object.assign(document.createElement('div'), { className: 'cp-icon', textContent: '📁' }));
-    let list;
-    try { list = await fetchCapeCatalog(); }
+    let catalog;
+    try { catalog = await fetchCapeCatalog(); }
     catch (e) { this.statusEl.textContent = e.message; this.loaded = false; return; }
+    // Offline: only capes already downloaded are shown, so nothing waits on the network.
+    const offline = catalog.offline;
+    const list = offline ? catalog.capes.filter((c) => c.cached) : catalog.capes;
     let ok = 0, failed = 0;
+    this.statusEl.textContent = offline ? '' : 'Loading capes…';
     await Promise.all(list.map(async (entry) => {
       const b = this.tile(entry.name, entry.group || '', () => this.app.useOfficialCape(entry), entry.hash);
       b.disabled = true;
       try {
         drawCapeThumb(await loadImage(`/api/cape/${entry.hash}`), b.querySelector('canvas'));
         b.disabled = false; ok++;
-      } catch { b.remove(); failed++; }   // wrong/retired hash or offline
+      } catch {
+        b.remove(); failed++;   // wrong/retired hash or offline
+      }
     }));
-    this.statusEl.textContent = ok
-      ? `${ok} official capes${failed ? ` (${failed} couldn't be downloaded)` : ''}. Official capes are fetched from Mojang's servers and cached.`
-      : 'Could not download any capes. Is this PC online? You can still upload your own.';
+    // Try the full list again next time the menu opens, in case the connection is back.
+    if (offline || !ok) this.loaded = false;
+    this.statusEl.textContent = offline
+      ? `No internet connection${ok ? `: showing ${ok} saved cape${ok === 1 ? '' : 's'}` : ''}. The official cape list needs the internet; uploaded capes work offline.`
+      : ok
+        ? `${ok} official capes${failed ? ` (${failed} couldn't be downloaded)` : ''}. Official capes are fetched from Mojang's servers and cached.`
+        : 'Could not download any capes. Is this PC online? You can still upload your own.';
     this.refresh();
   }
 
