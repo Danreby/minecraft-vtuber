@@ -149,7 +149,7 @@ export function buildGui(app) {
   fLegs.add(s.legs, 'minVisibility', 0.2, 0.95, 0.01).name('Visibility needed').onChange(save);
   fLegs.close();
 
-  // ---- Preset poses (keys 1-8 by default)
+  // ---- Preset poses (keys 1-9, 0, - and = by default)
   const fPoses = gui.addFolder('Preset poses');
   const poseButtons = POSES.map((p) => fPoses.add({ go: () => app.togglePose(p.id) }, 'go'));
   app.updatePoseButtons = () => poseButtons.forEach((c, i) => {

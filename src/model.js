@@ -532,7 +532,13 @@ export class Avatar {
       Math.atan2(_legForward.x, _legForward.z)
     );
 
-    g.torso.position.set(0, 12 + breath * 0.35, 0);
+    // Preset poses move the hips and turn the torso on top of tracking (see poses.js).
+    const bx = pose.body?.x || 0, by = pose.body?.y || 0;
+    if (pose.body) g.torso.quaternion.multiply(pose.body.q);
+
+    g.torso.position.set(bx, 12 + by + breath * 0.35, 0);
+    g.rightLeg.position.set(-2 + bx, 12 + by, 0);
+    g.leftLeg.position.set(2 + bx, 12 + by, 0);
 
     _headEuler.set(
       pose.headPitch + talk * (0.04 + Math.sin(t * 14) * 0.03) * a.talkBob,

@@ -1,39 +1,151 @@
-// Built-in poses (src/poses.js): every pose points the arms where it says, blends in and out,
-// and leaves the tracked pose alone. Ported from the original project's scripts/check-poses.mjs.
-const { test } = require('node:test');
+// Built-in poses (src/poses.js): hands go where the pose says, the body moves without jumps,
+// and the tracked pose is left alone.
+const { test, before } = require('node:test');
 const assert = require('node:assert/strict');
 
-test('built-in poses aim the arms, blend in and out, and do not touch the tracked pose', async () => {
-  const THREE = await import('three');
-  const { POSES, aim, PosePlayer } = await import('../src/poses.js');
-  const DOWN = new THREE.Vector3(0, -1, 0);
-  const q = new THREE.Quaternion(), qe = new THREE.Quaternion();
-  const close = (a, b, what) => assert.ok(a.distanceTo(b) < 1e-4, `${what}: got ${a.toArray()}, want ${b.toArray()}`);
-  for (const p of POSES) {
-    for (const t of [0, 0.3, 1.7]) {
-      const { upper, fore } = p.right(t);
-      aim(upper, fore, true, q, qe);
-      close(DOWN.clone().applyQuaternion(q), upper.clone().normalize(), `${p.id} upper arm`);
-      close(DOWN.clone().applyQuaternion(qe).applyQuaternion(q), fore.clone().normalize(), `${p.id} forearm`);
-      aim(upper, fore, false, q, qe);
-      assert.ok(Number.isFinite(q.x) && qe.equals(new THREE.Quaternion()), `${p.id} no-elbow arm`);
-    }
-  }
-  // Switching a pose on, then off, blends in and fully out.
-  const player = new PosePlayer();
-  const settings = { tracking: { bodyFollow: 0.3 }, model: { elbows: true } };
-  const pose = () => ({ headYaw: 0, headRoll: 0, lean: 0, mouthLevel: 0, arms: { left: { q: new THREE.Quaternion(), qe: new THREE.Quaternion(), w: 0 }, right: { q: new THREE.Quaternion(), qe: new THREE.Quaternion(), w: 0 } } });
-  player.toggle('behindHead');
+let THREE, P, Q;
+before(async () => { THREE = await import('three'); P = await import('../src/poses.js'); Q = () => new THREE.Quaternion(); });
+
+const settings = { tracking: { bodyFollow: 0.3 }, model: { elbows: true, elbowRow: 5 } };
+const joints = (k, w = 0) => ({ left: { q: Q(), [k]: Q(), w, seen: w > 0 }, right: { q: Q(), [k]: Q(), w, seen: w > 0 } });
+const tracked = (over = {}) => ({ headYaw: 0, headPitch: 0, headRoll: 0, lean: 0, mouthLevel: 0, lidL: 0, lidR: 0, arms: joints('qe'), legs: joints('qk'), torso: { q: Q(), w: 0 }, ...over });
+const run = (player, seconds, { dt = 1 / 60, pose = tracked(), each } = {}) => {
   let p;
-  for (let i = 0; i < 30; i++) p = player.apply(pose(), settings, 1 / 60, i / 60);
-  assert.equal(p.arms.left.w, 1); assert.equal(p.arms.right.w, 1); assert.equal(p.mouthLevel, 2);
-  player.toggle('behindHead');
-  for (let i = 0; i < 30; i++) p = player.apply(pose(), settings, 1 / 60, i / 60);
-  assert.equal(p.arms.left.w, 0); assert.equal(p.mouthLevel, 0); assert.equal(player.def, null);
-  // The tracked pose is the filter's state, reused every frame: a pose must not change it.
-  const tracked = pose();
+  for (let i = 0, n = Math.round(seconds / dt); i < n; i++) { p = player.apply(pose, settings, dt); each?.(p, i * dt); }
+  return p;
+};
+/** Where a hand is, in avatar space relative to the hips. */
+const handAt = (p, side) => {
+  const a = p.arms[side];
+  const bodyQ = p.body?.q || Q();
+  const elbow = new THREE.Vector3(0, -3.5, 0), fore = new THREE.Vector3(0, -6.5, 0).applyQuaternion(a.qe);
+  return new THREE.Vector3(side === 'left' ? 6 : -6, 10, 0).applyQuaternion(bodyQ).add(elbow.add(fore).applyQuaternion(a.q));
+};
+
+test('aim points the upper arm and forearm the way it is told', () => {
+  const DOWN = new THREE.Vector3(0, -1, 0), q = Q(), qe = Q();
+  const upper = new THREE.Vector3(-0.6, -0.5, 0.6).normalize(), fore = new THREE.Vector3(0.83, 0.1, 0.55).normalize();
+  P.aim(upper, fore, true, q, qe);
+  assert.ok(DOWN.clone().applyQuaternion(q).distanceTo(upper) < 1e-4);
+  assert.ok(DOWN.clone().applyQuaternion(qe).applyQuaternion(q).distanceTo(fore) < 1e-4);
+});
+
+test('reach puts the hand on its target, with the elbow on the side asked for', () => {
+  const shoulder = new THREE.Vector3(-6, 10, 0), u = new THREE.Vector3(), f = new THREE.Vector3();
+  P.reach([-2, 11, 6], [-1, -1, 0], shoulder, 3.5, u, f);
+  const hand = shoulder.clone().addScaledVector(u, 3.5).addScaledVector(f, 6.5);
+  assert.ok(hand.distanceTo(new THREE.Vector3(-2, 11, 6)) < 1e-4, hand.toArray().join());
+  assert.ok(u.x < 0 || u.y < 0);
+  P.reach([40, 40, 0], [-1, -1, 0], shoulder, 3.5, u, f);   // out of reach: as far as it goes, still a number
+  assert.ok(Number.isFinite(u.x) && Number.isFinite(f.x));
+});
+
+test('no pose ever jumps: in, through 20 s, and out', () => {
+  for (const def of P.POSES) {
+    const player = new P.PosePlayer();
+    player.toggle(def.id);
+    let last = null, worst = 0;
+    const each = (p) => {
+      const now = { l: handAt(p, 'left'), r: handAt(p, 'right'), y: p.body?.y || 0, yaw: p.headYaw };
+      if (last && p.arms.left.w > 0.99 && last.w > 0.99) worst = Math.max(worst, now.l.distanceTo(last.l), now.r.distanceTo(last.r));
+      if (last) { assert.ok(Math.abs(now.y - last.y) < 1, `${def.id}: hips jump`); assert.ok(Math.abs(now.yaw - last.yaw) < 0.12, `${def.id}: head jumps`); }
+      last = { ...now, w: p.arms.left.w };
+      for (const v of [...p.arms.left.q.toArray(), ...p.arms.right.qe.toArray(), p.headYaw, p.headPitch, p.headRoll]) assert.ok(Number.isFinite(v), def.id);
+    };
+    run(player, 20, { each });
+    assert.ok(worst < 3.2, `${def.id}: a hand moved ${worst.toFixed(2)} px in one frame`);
+    if (player.active) player.toggle(def.id);
+    run(player, 1, { each });
+    assert.equal(player.def, null, `${def.id} lets go`);
+  }
+});
+
+test('switching poses carries on from where the arms are', () => {
+  const player = new P.PosePlayer();
+  player.toggle('cheer');
+  const before = handAt(run(player, 0.5), 'right');
+  player.toggle('facepalm');
+  const after = handAt(run(player, 1 / 60), 'right');
+  assert.ok(before.distanceTo(after) < 2, `moved ${before.distanceTo(after)}`);
+});
+
+test('the motion is the same at 30 and 120 fps', () => {
+  const at = (dt) => { const p = new P.PosePlayer(); p.toggle('wave'); return handAt(run(p, 2, { dt }), 'right'); };
+  assert.ok(at(1 / 30).distanceTo(at(1 / 120)) < 1.2);
+});
+
+test('clapping hands meet', () => {
+  const player = new P.PosePlayer();
+  player.toggle('clap');
+  let min = 99, max = 0;
+  run(player, 4, { each: (p, t) => { if (t < 1) return; const d = handAt(p, 'left').distanceTo(handAt(p, 'right')); min = Math.min(min, d); max = Math.max(max, d); } });
+  assert.ok(min > 2.4 && min < 4.6, `closest ${min.toFixed(2)} px (an arm is 4 wide)`);
+  assert.ok(max > 8, `widest ${max.toFixed(2)}`);
+});
+
+test('the feet stay planted while the hips move, and leave the ground on a jump', () => {
+  const q = Q(), qk = Q();
+  const foot = (side, x, y) => {
+    P.plantLeg(side, x, y, q, qk);
+    const shin = new THREE.Vector3(0, -6, 0).applyQuaternion(qk).add(new THREE.Vector3(0, -6, 0)).applyQuaternion(q);
+    return shin.add(new THREE.Vector3(x, y, 0));
+  };
+  const rest = foot('left', 0, 0);
+  for (const [x, y] of [[1, -0.5], [-1.2, -2], [0.5, -1]]) assert.ok(foot('left', x, y).distanceTo(rest) < 0.15, `hips at ${x}, ${y}`);
+  assert.ok(foot('left', 0, 3).y > rest.y + 2.5);
+});
+
+test('poses follow the tracked torso, not the head', () => {
+  const hand = (pose) => { const p = new P.PosePlayer(); p.toggle('flex'); return run(p, 1, { pose }).arms.right.q; };
+  const plain = hand(tracked());
+  assert.ok(hand(tracked({ headYaw: 0.8 })).angleTo(plain) < 1e-3, 'turning only the head leaves the arms alone');
+  const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0.5);
+  assert.ok(hand(tracked({ torso: { q: turn, w: 1 } })).angleTo(turn.clone().multiply(plain)) < 1e-3, 'turning the torso turns the arms');
+});
+
+test('eyelids close for a facepalm, also the floating ones', () => {
+  const player = new P.PosePlayer();
+  player.toggle('facepalm');
+  const p = run(player, 1);
+  assert.ok(p.lidL > 0.97 && p.lidR > 0.97 && p.blinkL && p.blinkR);
+});
+
+test('a hand the pose can spare stays yours while the camera sees it', () => {
+  const pose = tracked({ arms: joints('qe', 1) });
+  pose.arms.left.q.setFromAxisAngle(new THREE.Vector3(0, 0, 1), 1);
+  const player = new P.PosePlayer();
   player.toggle('wave');
-  for (let i = 0; i < 60; i++) p = player.apply(tracked, settings, 1 / 60, i / 60);
-  assert.equal(tracked.headRoll, 0);
-  assert.ok(Math.abs(p.headRoll + 0.15) < 1e-9, `wave head tilt ${p.headRoll}`);
+  const p = run(player, 1, { pose });
+  assert.ok(p.arms.left.q.angleTo(pose.arms.left.q) < 1e-3, 'left arm tracked');
+  assert.ok(p.arms.right.q.angleTo(pose.arms.right.q) > 1, 'right arm waves');
+});
+
+test('the bow ends by itself; other poses stay on', () => {
+  const player = new P.PosePlayer();
+  player.toggle('bow');
+  run(player, 2.8);
+  assert.equal(player.active, 'bow');
+  run(player, 1);
+  assert.equal(player.active, null); assert.equal(player.def, null);
+  player.toggle('think');
+  run(player, 30);
+  assert.equal(player.active, 'think');
+});
+
+test('the tracked pose is not changed, and the overlay gets the body', async () => {
+  const { packPose } = await import('../src/sync.js');
+  const pose = tracked(), copy = JSON.stringify(pose);
+  const player = new P.PosePlayer();
+  player.toggle('cheer');
+  const p = run(player, 0.45, { pose });
+  assert.equal(JSON.stringify(pose), copy);
+  const sent = JSON.parse(JSON.stringify(packPose({ ...p, talk: 0 }, 1)));
+  assert.equal(sent.body.q.length, 4);
+  assert.ok(sent.body.y > 1, `in the air: ${sent.body.y}`);
+});
+
+test('every pose has its own key, and none uses H or C', () => {
+  const keys = P.POSES.map((p) => p.key);
+  assert.equal(new Set(keys).size, keys.length);
+  assert.ok(!keys.includes('h') && !keys.includes('c'));
 });
