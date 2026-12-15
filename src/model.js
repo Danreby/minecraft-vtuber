@@ -43,12 +43,12 @@ function srgb(r, g, b) { _c.setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpa
 class GeoBuffer {
   constructor() { this.pos = []; this.nor = []; this.col = []; this.idx = []; }
   // One axis-aligned face of a box centred at c with half-sizes hs.
-  boxFace(c, hs, axis, sign, color, flip = false) {
+  boxFace(c, hs, axis, sign, color) {
     const a1 = (axis + 1) % 3, a2 = (axis + 2) % 3;
     const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
-    if ((sign < 0) !== flip) corners.reverse();
+    if (sign < 0) corners.reverse();
     const base = this.pos.length / 3;
-    const n = [0, 0, 0]; n[axis] = flip ? -sign : sign;
+    const n = [0, 0, 0]; n[axis] = sign;
     for (const [s1, s2] of corners) {
       const p = [c[0], c[1], c[2]];
       p[axis] += sign * hs[axis];
@@ -80,48 +80,31 @@ function buildPart(def, skin, opts) {
   const P0 = def.min;
   const img = skin.data;
   const px = (x, y) => { const k = (y * img.width + x) * 4; return [img.data[k], img.data[k + 1], img.data[k + 2], img.data[k + 3]]; };
-  const vs = opts.voxelSize;
   const buf = new GeoBuffer();
   const specs = faceSpecs(W, H, D);
 
   // ---- Base layer: one voxel per surface cell, each face coloured by its own texture pixel.
+  // Transparent pixels (opts.transparent) leave a hole; Minecraft itself draws the base layer opaque.
+  // Through a hole you see the inside of the part: the materials draw both sides of every face.
   const cells = new Map();
-  let avg = [0, 0, 0], n = 0;
   const [bu, bv] = def.uv.map((v) => v * s);
   for (const f of specs) {
     for (let j = 0; j < f.rows; j++) for (let i = 0; i < f.cols; i++) {
-      const [r, g, b] = px(bu + f.su + i, bv + f.sv + j);
+      const [r, g, b, a] = px(bu + f.su + i, bv + f.sv + j);
+      if (opts.transparent && a < 128) continue;
       const cell = f.cell(i, j);
       const key = cell[0] + W * (cell[1] + H * cell[2]);
       let entry = cells.get(key);
       if (!entry) cells.set(key, (entry = { cell, faces: {} }));
       entry.faces[f.axis * 2 + (f.sign > 0 ? 1 : 0)] = srgb(r, g, b);
-      avg[0] += r; avg[1] += g; avg[2] += b; n++;
     }
   }
-  const hsBase = [vs * e / 2, vs * e / 2, vs * e / 2];
+  const hsBase = [e / 2, e / 2, e / 2];
   for (const { cell, faces } of cells.values()) {
     const c = [0, 1, 2].map((a) => P0[a] + (cell[a] + 0.5) * e);
-    const faceKeys = Object.keys(faces).map(Number);
-    for (let axis = 0; axis < 3; axis++) for (const sign of [-1, 1]) {
-      const fk = axis * 2 + (sign > 0 ? 1 : 0);
-      if (faces[fk]) { buf.boxFace(c, hsBase, axis, sign, faces[fk]); continue; }
-      if (vs > 0.999) continue;                                   // solid: no inner walls
-      if (faceKeys.some((k) => (k >> 1) === axis)) continue;      // points into the part
-      const other = faceKeys.find((k) => (k >> 1) !== axis) ?? faceKeys[0];
-      buf.boxFace(c, hsBase, axis, sign, faces[other]);
-    }
-  }
-  // Dark core so gaps between voxels don't show through the part.
-  if (vs < 0.999) {
-    const core = srgb(avg[0] / n * 0.35, avg[1] / n * 0.35, avg[2] / n * 0.35);
-    const lo = P0.map((v) => v + e * 0.5), hi = P0.map((v, a) => v + dims[a] - e * 0.5);
-    // Jointed parts get two core pieces so the core bends at the elbow instead of cutting across it.
-    const ranges = opts.splitY !== undefined ? [[lo[1], opts.splitY], [opts.splitY, hi[1]]] : [[lo[1], hi[1]]];
-    for (const [y0, y1] of ranges) {
-      const c = [(lo[0] + hi[0]) / 2, (y0 + y1) / 2, (lo[2] + hi[2]) / 2];
-      const hs = [Math.max((hi[0] - lo[0]) / 2, 0.05), Math.max((y1 - y0) / 2, 0.05), Math.max((hi[2] - lo[2]) / 2, 0.05)];
-      buf.box(c, hs, core);
+    for (const [fk, color] of Object.entries(faces)) {
+      const axis = fk >> 1, sign = fk & 1 ? 1 : -1;
+      buf.boxFace(c, hsBase, axis, sign, color);
     }
   }
 
@@ -143,18 +126,17 @@ function buildPart(def, skin, opts) {
         if (opts.outerStyle === 'voxel') {
           c[f.axis] = surface + f.sign * t / 2;
           const hs = [0, 0, 0];
-          hs[f.axis] = t / 2; hs[a1] = vs * e / 2; hs[a2] = vs * e / 2;
+          hs[f.axis] = t / 2; hs[a1] = e / 2; hs[a2] = e / 2;
           buf.box(c, hs, color);
         } else {
           // Vanilla style: a flat textured shell inflated slightly around the part.
           const inf = def.inflate;
           const k = dims.map((d) => (d + 2 * inf) / d);
           const hs = [0, 0, 0];
-          hs[a1] = vs * e / 2 * k[a1]; hs[a2] = vs * e / 2 * k[a2];
+          hs[a1] = e / 2 * k[a1]; hs[a2] = e / 2 * k[a2];
           for (const ax of [a1, a2]) c[ax] = center[ax] + (c[ax] - center[ax]) * k[ax];
           c[f.axis] = surface + f.sign * inf;
-          buf.boxFace(c, hs, f.axis, f.sign, color);
-          buf.boxFace(c, hs, f.axis, f.sign, color, true);   // inside of the shell
+          buf.boxFace(c, hs, f.axis, f.sign, color);   // seen from inside too (double-sided materials)
         }
       }
     }
@@ -223,8 +205,9 @@ const _elbowIdle = new THREE.Quaternion();
 export class Avatar {
   constructor() {
     this.root = new THREE.Group();
-    this.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 });
-    this.unlitMaterial = new THREE.MeshBasicMaterial({ vertexColors: true });
+    // Double-sided: the insides of parts show through holes (transparent pixels) and inside the outer layer's shell.
+    this.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0, side: THREE.DoubleSide });
+    this.unlitMaterial = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
     this.groups = {
       rightLeg: new THREE.Group(), leftLeg: new THREE.Group(), torso: new THREE.Group(),
       body: new THREE.Group(), rightArm: new THREE.Group(), leftArm: new THREE.Group(), head: new THREE.Group(),
@@ -258,7 +241,7 @@ export class Avatar {
     const aw = this.slim ? 3 : 4;
     this.groups.rightArm.position.set(-4 - aw / 2, 10, 0);
     this.groups.leftArm.position.set(4 + aw / 2, 10, 0);
-    this.opts = { voxelSize: m.voxelSize, showOuter: m.showOuter, outerStyle: m.outerStyle, outerThickness: m.outerThickness };
+    this.opts = { showOuter: m.showOuter, outerStyle: m.outerStyle, outerThickness: m.outerThickness, transparent: m.transparent };
     this.headDef = defs.head;
     this.tone = skinTone(skin, m.showOuter);   // the designed face's "cover" colour
     this.invalidateFaces();
@@ -274,7 +257,7 @@ export class Avatar {
       const isArm = name === 'leftArm' || name === 'rightArm';
       const jointed = isArm && m.elbows;
       const geo = name === 'head' ? new THREE.BufferGeometry()
-        : buildPart(def, skin, jointed ? { ...this.opts, splitY } : this.opts);
+        : buildPart(def, skin, this.opts);
       let mesh;
       if (jointed) {
         addElbowSkin(geo, splitY);
