@@ -5,6 +5,7 @@
 //   -> { type: 'init', wasm, faceModel, poseModel, bodyEvery, delegate }   <- { type: 'ready', delegate } | { type: 'error', message }
 //   -> { type: 'pose', model }   (null switches body tracking off)   <- { type: 'poseReady' }
 //   -> { type: 'bodyEvery', n }
+//   -> { type: 'bodies', n }     (how many bodies to look for)
 //   -> { type: 'hands', model }  (null switches hand tracking off)   <- { type: 'handsReady', on }
 //   -> { type: 'frame', seq, ts, bitmap }
 //   <- { type: 'result', seq, ts, face, pose, poseRan, faceMs, poseMs, hands, handsRan }
@@ -14,6 +15,7 @@ import { FaceLandmarker, PoseLandmarker, HandLandmarker, FilesetResolver } from 
 
 let fileset = null, face = null, pose = null, poseModel = null, bodyEvery = 1, tick = 0, delegate = 'GPU';
 let prefer = 'auto';   // 'auto' (GPU, CPU if that fails) | 'GPU' | 'CPU'
+let bodies = 1;
 let poseLoading = Promise.resolve();
 let hands = null, handsModel = null, handTick = 0, handsLoading = Promise.resolve();
 
@@ -30,7 +32,7 @@ const faceOpts = (path, d) => ({
 const poseOpts = (path, d) => ({
   baseOptions: { modelAssetPath: path, delegate: d },
   runningMode: 'VIDEO',
-  numPoses: 1,
+  numPoses: bodies,
   minPoseDetectionConfidence: 0.5,
   minPosePresenceConfidence: 0.5,
   minTrackingConfidence: 0.5,
@@ -66,7 +68,9 @@ async function setPose(model) {
   pose = null;
   if (!model) return;
   const [p] = await create(PoseLandmarker, poseOpts, model);
-  if (poseModel === model) pose = p; else p.close();   // switched again while loading
+  if (poseModel !== model) { p.close(); return; }   // switched again while loading
+  pose = p;
+  await pose.setOptions({ numPoses: bodies });      // asked for more or fewer meanwhile
 }
 
 async function setHands(model) {
@@ -95,7 +99,7 @@ function detect({ seq, ts, bitmap }) {
     if (pose && ++tick >= bodyEvery) {
       tick = 0;
       const pr = pose.detectForVideo(bitmap, ts);
-      poseOut = { image: pr.landmarks?.[0] ?? null, world: pr.worldLandmarks?.[0] ?? null };
+      poseOut = (pr.landmarks || []).map((image, i) => ({ image, world: pr.worldLandmarks?.[i] ?? null }));
       poseRan = true;
       poseMs = performance.now() - t1;
     }
@@ -141,6 +145,10 @@ onmessage = async ({ data: msg }) => {
       break;
     case 'bodyEvery':
       bodyEvery = Math.max(1, msg.n | 0);
+      break;
+    case 'bodies':
+      bodies = Math.max(1, msg.n | 0);
+      pose?.setOptions({ numPoses: bodies }).catch((e) => console.warn(e));
       break;
     case 'frame':
       if (!face) { msg.bitmap.close(); postMessage({ type: 'result', seq: msg.seq, ts: msg.ts, face: null, pose: null, poseRan: false, faceMs: 0, poseMs: 0 }); break; }

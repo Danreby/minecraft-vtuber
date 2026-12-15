@@ -240,6 +240,7 @@ class App {
     const drawing = this.renderMode !== 'off';
     const dt = Math.min(0.1, (now - (this.lastTrack ?? now)) / 1000);
     this.lastTrack = now;
+    this.tracker.onlyMine = this.settings.arms.onlyMine;
     if (this.tracker.running && this.tracker.poll()) this.freshTrack = true;
     const fresh = this.freshTrack;
     this.freshTrack = false;
@@ -253,7 +254,8 @@ class App {
     pose.torso = this.torsoFilter.update(this.tracker.running ? this.tracker.poseImage : null, this.tracker.poseWorld, this.settings, dt);
     if (this.tracker.running && this.tracker.bodyOn) {
       // Nothing of the body in view: check for it only a few times a second (see body-pacer.js).
-      const body = pose.arms.left.seen || pose.arms.right.seen || !!pose.legs?.left?.seen || !!pose.legs?.right?.seen || !!pose.torso?.seen;
+      const { left, right } = pose.arms;   // candidate: maybe an arm; look closer to make sure quickly
+      const body = left.seen || right.seen || left.candidate || right.candidate || !!pose.legs?.left?.seen || !!pose.legs?.right?.seen || !!pose.torso?.seen;
       const every = this.bodyPacer.update(now, body, Math.max(1, this.settings.perf.bodyEvery | 0));
       if (every !== this.tracker.bodyEvery) this.tracker.bodyEvery = every;
     }

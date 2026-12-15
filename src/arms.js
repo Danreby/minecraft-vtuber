@@ -38,6 +38,19 @@ const ARM_BETA = 8;
 const ARM_BRIDGE_MAX_S = 0.1;  // carry an arm along its turn for at most this long after a sample
 const ARM_BRIDGE_MAX_RAD = 0.6;   // a bigger turn between two samples is a glitch, not motion: don't carry it on
 
+// What counts as an arm. Visibility alone isn't enough: the model always answers with a whole arm, and
+// gives even a made-up one a fair visibility, so its presence score counts too. Measured at the wrist on
+// rendered people: arms in view 0.74+ visible and 0.84+ present, hidden ones up to 0.70 and 0.86 (lite model).
+// The end of the arm therefore needs more to start (START_VIS above the setting) than to go on.
+const MIN_PRESENCE = 0.5, START_VIS = 0.12, START_PRESENCE = 0.7;
+const EDGE = 0.02;             // points further outside the picture than this are guesses
+const CONFIRM = 3;             // samples in a row before an arm counts
+const HOLD_MS = 250;           // keep the arm through bad samples for this long
+const LIMB_MIN = 0.08, LIMB_MAX = 0.5, LIMB_RATIO = 2.8;   // metres; longest upper arm : forearm or the other way
+const SAME_ARM = 0.09;         // metres: both elbows and both wrists this close are one arm seen twice
+const MAX_SPEED = 7, JUMP_BASE = 0.15;   // m/s and m: a wrist that moved further since the last sample jumped
+const JUMP_AGREE = 0.2;        // metres: two jumped samples this close together were a real move
+
 /** out = b turned further by f times the turn from a to b (f = 0: b itself). */
 function bridge(a, b, f, out) {
   out.copy(b);
@@ -53,6 +66,7 @@ function bridge(a, b, f, out) {
 
 /** Signed angle from a to b around axis (a and b unit, perpendicular to axis). */
 const signedAngle = (a, b, axis) => Math.atan2(_c.crossVectors(a, b).dot(axis), a.dot(b));
+const inPicture = (p) => !!p && p.x > -EDGE && p.x < 1 + EDGE && p.y > -EDGE && p.y < 1 + EDGE;
 const smoothstep = (e0, e1, x) => { const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
 /** v with its component along unit axis removed, normalised; false if too small. */
 const perpTo = (v, axis, out) => { out.copy(v).addScaledVector(axis, -v.dot(axis)); const l = out.length(); if (l < 1e-4) return false; out.divideScalar(l); return true; };
@@ -69,6 +83,9 @@ export class ArmFilter {
       tq: new THREE.Quaternion(), tqe: new THREE.Quaternion(), pq: new THREE.Quaternion(), pqe: new THREE.Quaternion(),
       tT: null, pT: null,
       bendDir: new THREE.Vector3(0, 0, 1), hand: new THREE.Vector3(0, 0, 1), handSeen: false,
+      // candidate: looks like an arm, not confirmed yet. ok: the latest sample can be used. streak: good
+      // samples in a row. goodT: the last one's time. at: its wrist from the shoulder; odd: a dropped jump's.
+      candidate: false, ok: false, streak: 0, goodT: -Infinity, at: null, odd: null,
     });
     this.arms = { left: arm(), right: arm() };
     this.euro = new Map();   // landmark index -> OneEuroVec3
@@ -76,23 +93,64 @@ export class ArmFilter {
 
   reset() {
     for (const a of Object.values(this.arms)) {
+      a.candidate = a.ok = false; a.streak = 0; a.goodT = -Infinity; a.at = a.odd = null;
       a.w = 0; a.seen = false; a.q.identity(); a.qe.identity(); a.tT = a.pT = null; a.bendDir.set(0, 0, 1); a.hand.set(0, 0, 1); a.handSeen = false;
     }
   }
 
-  /** image: normalised landmarks (for visibility), world: 3D landmarks in metres. */
+  /**
+   * Decides from one new sample which arms are really there: sets ok, candidate and seen.
+   * need: the landmark each arm must reach, per model side. Uses the unfiltered landmarks.
+   */
+  judge(image, world, s, mirror, need, t) {
+    const dist = (a, b) => Math.hypot(world[a].x - world[b].x, world[a].y - world[b].y, world[a].z - world[b].z);
+    const score = (i) => { const p = image[i]; return Math.min(p?.visibility ?? 0, p?.presence ?? 1); };
+    const found = {};
+    for (const side of ['left', 'right']) {
+      const arm = this.arms[side], src = IDX[personSideFor(side, mirror)], keep = arm.seen;
+      const points = [src.shoulder, src.elbow, need[side]];
+      const end = image[need[side]], minVis = Math.min(0.95, s.minVisibility + (keep ? 0 : START_VIS));
+      const upper = dist(src.shoulder, src.elbow), fore = dist(src.elbow, src.wrist);
+      found[side] = {
+        src, sure: Math.min(...points.map(score)),
+        ok: s.enabled && inPicture(end) && end.visibility >= minVis && (end.presence ?? 1) >= (keep ? MIN_PRESENCE : START_PRESENCE)
+          && points.every((i) => (image[i]?.visibility ?? 0) >= s.minVisibility && (image[i]?.presence ?? 1) >= MIN_PRESENCE)
+          && Math.min(upper, fore) >= LIMB_MIN && Math.max(upper, fore) <= LIMB_MAX && Math.max(upper / fore, fore / upper) <= LIMB_RATIO,
+      };
+    }
+    // One arm seen as both: the side the model is less sure of gives way.
+    const { left, right } = found;
+    if (left.ok && right.ok && dist(left.src.elbow, right.src.elbow) < SAME_ARM && dist(left.src.wrist, right.src.wrist) < SAME_ARM) (left.sure >= right.sure ? right : left).ok = false;
+
+    for (const side of ['left', 'right']) {
+      const arm = this.arms[side], { src } = found[side];
+      let ok = found[side].ok;
+      if (ok) {
+        const w = world[need[side]], sh = world[src.shoulder], at = { x: w.x - sh.x, y: w.y - sh.y, z: w.z - sh.z };
+        const apart = (p) => Math.hypot(p.x - at.x, p.y - at.y, p.z - at.z);
+        const jumped = arm.at && apart(arm.at) > JUMP_BASE + MAX_SPEED * Math.max(0, t - arm.goodT) / 1000;
+        if (jumped && !(arm.odd && apart(arm.odd) < JUMP_AGREE)) { arm.odd = at; ok = false; }
+        else { arm.at = at; arm.odd = null; arm.goodT = t; }
+      } else arm.odd = null;
+      arm.ok = ok;
+      arm.streak = ok ? arm.streak + 1 : 0;
+      arm.candidate = found[side].ok;
+      arm.seen = arm.seen ? ok || t - arm.goodT <= HOLD_MS : arm.streak >= CONFIRM;
+    }
+  }
+
   /**
    * One Euro on the arm landmarks (11-22), once per new body sample. Depth (z) gets half the
    * cutoff, i.e. smoothing twice as strong, because it is the noisiest axis.
    */
-  filterWorld(world, s, sampleT) {
-    if (!world) { for (const f of this.euro.values()) f.reset(); this._lastWorld = null; return null; }
-    if (world === this._lastWorld) { this.fresh = false; return this._world; }
-    this._lastWorld = world; this.fresh = true;
+  filterWorld(world, s, sampleT, mirror) {
+    if (!world) { for (const f of this.euro.values()) f.reset(); this._world = null; return null; }
+    if (!this.fresh) return this._world;
     const params = { minCutoff: stabilityToMinCutoff(s.stability ?? 0.7), beta: responseToBeta(s.response ?? 0.3) * ARM_BETA, zScale: 0.5 };
     const t = (Number.isFinite(sampleT) ? sampleT : performance.now()) / 1000;   // when the frame was taken
     const out = world.slice();
     for (let i = 11; i <= 22 && i < world.length; i++) {
+      if (!this.arms[personSideFor(i % 2 ? 'left' : 'right', mirror)].ok) continue;   // a bad sample must not pull the filter along
       let f = this.euro.get(i);
       if (!f) this.euro.set(i, (f = new OneEuroVec3()));
       const v = f.set(params).filter(world[i], t);
@@ -107,9 +165,23 @@ export class ArmFilter {
    */
   update(image, world, settings, dt, now = performance.now(), sampleT) {
     const s = settings.arms, mirror = settings.tracking.mirror, elbows = settings.model.elbows;
-    world = this.filterWorld(world, s, sampleT);
-    const fresh = this.fresh;
     const tNow = Number.isFinite(sampleT) ? sampleT : now;
+    const need = {};
+    for (const side of ['left', 'right']) {
+      const src = IDX[personSideFor(side, mirror)];
+      need[side] = elbows || s.aim !== 'elbow' ? src.wrist : src.elbow;
+    }
+    if (!image) world = null;
+    const fresh = this.fresh = !!world && world !== this._lastWorld;
+    this._lastWorld = world;
+    if (fresh) this.judge(image, world, s, mirror, need, tNow);
+    else if (!world || !s.enabled) {
+      for (const arm of Object.values(this.arms)) {
+        arm.candidate = arm.ok = false; arm.streak = 0;
+        if (!s.enabled || now - arm.goodT > HOLD_MS) arm.seen = false;
+      }
+    }
+    world = this.filterWorld(world, s, sampleT, mirror);
     // Two-stage easing (each stage like the old single one): the arm's speed changes smoothly
     // instead of jumping each time a body sample lands.
     const alpha = 1 - Math.pow(Math.min(0.97, s.smoothing * 0.5), dt * 60 * 0.5 + 1e-4);
@@ -119,21 +191,19 @@ export class ArmFilter {
     // Arm reach uses damped depth (it's the noisiest axis); hand rotation uses true depth.
     const vec = (lm, out, depth = s.depth) => out.set(lm.x * (mirror ? -1 : 1), -lm.y, -lm.z * depth);
     const vis = (i) => image?.[i]?.visibility ?? 0;
-    const inFrame = (i) => { const p = image?.[i]; return p && p.x > -0.05 && p.x < 1.05 && p.y > -0.05 && p.y < 1.05; };
+    const present = (i) => image?.[i]?.presence ?? 1;
 
     for (const side of ['left', 'right']) {
       const arm = this.arms[side];
       const offset = side === 'left' ? offsetDeg : -offsetDeg;   // mirrored, so one setting fixes both hands
       const src = IDX[personSideFor(side, mirror)];
-      const needEnd = elbows ? src.wrist : (s.aim === 'elbow' ? src.elbow : src.wrist);
-      arm.seen = !!(world && image && s.enabled &&
-        Math.min(vis(src.shoulder), vis(src.elbow), vis(needEnd)) >= s.minVisibility && inFrame(needEnd));
 
-      if (arm.seen && (fresh || arm.tT === null)) {
+      if (arm.seen && arm.ok && (fresh || arm.tT === null)) {
         vec(world[src.shoulder], S); vec(world[src.elbow], E); vec(world[src.wrist], W);
         // Hand direction: the hand points are less certain than the wrist, so accept a lower
         // visibility, and keep the last direction while they drop out.
-        if (Math.min(vis(src.index), vis(src.pinky)) >= Math.min(s.minVisibility, 0.4)) {
+        if (Math.min(vis(src.index), vis(src.pinky)) >= Math.min(s.minVisibility, 0.4)
+          && Math.min(present(src.index), present(src.pinky)) >= MIN_PRESENCE && inPicture(image[src.index]) && inPicture(image[src.pinky])) {
           vec(world[src.index], _a, 1).sub(vec(world[src.pinky], _b, 1));
           if (_a.lengthSq() > 1e-8) { arm.hand.copy(_a.normalize()); arm.handSeen = true; }
         }
@@ -209,7 +279,10 @@ export class ArmFilter {
       } else if (!arm.seen) {
         arm.tT = arm.pT = null;
         arm.handSeen = false;
-        for (const i of Object.values(src)) this.euro.get(i)?.reset();   // fresh start when it comes back
+        if (!arm.candidate) {   // while it's being confirmed its filters keep going
+          arm.at = arm.odd = null;
+          for (const i of Object.values(src)) this.euro.get(i)?.reset();   // fresh start when it comes back
+        }
       }
       // Fade between idle and tracked so arms entering/leaving the frame don't pop.
       const target = arm.seen ? 1 : 0;

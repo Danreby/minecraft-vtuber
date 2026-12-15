@@ -3,6 +3,7 @@ import { FaceLandmarker, PoseLandmarker, HandLandmarker, FilesetResolver } from 
 import { LoadPause } from './load-pause.js';
 import * as THREE from 'three';
 import { OneEuro, stabilityToMinCutoff, responseToBeta } from './filters.js';
+import { BodyOwner } from './body-owner.js';
 import { BlinkDetector } from './blink.js';
 import { irisOffset, irisOffsets, GazeGate } from './gaze.js';
 import { effectiveThreshold } from './blink.js';
@@ -51,6 +52,9 @@ export class FaceTracker {
     this._bodyEvery = 1;      // run the body tracker every Nth frame
     this.faceMs = 0; this.poseMs = 0; this.handsMs = 0;   // smoothed cost of each tracker, milliseconds
     this.poseQuality = null;
+    this.owner = new BodyOwner();   // picks your body, by your face
+    this.onlyMine = true;           // false: follow any body
+    this._bodies = 1;               // how many bodies the tracker looks for now
     this.poseImage = null;    // latest pose landmarks, normalised image coords (+ visibility)
     this.poseWorld = null;    // latest pose landmarks, metres, hip-centred
     this.handsWanted = false; // a hand item is chosen, so open/closed hands matter
@@ -78,6 +82,14 @@ export class FaceTracker {
   set bodyEvery(n) {
     this._bodyEvery = Math.max(1, n | 0);
     this.worker?.postMessage({ type: 'bodyEvery', n: this._bodyEvery });
+  }
+
+  /** Look for as many bodies as the owner check wants. */
+  syncBodies() {
+    if (this.owner.wanted === this._bodies) return;
+    this._bodies = this.owner.wanted;
+    if (this.mode === 'worker') this.worker?.postMessage({ type: 'bodies', n: this._bodies });
+    else this.pose?.setOptions({ numPoses: this._bodies }).catch((e) => console.warn(e));
   }
 
   /** Is body (arm) tracking switched on? */
@@ -145,6 +157,8 @@ export class FaceTracker {
     if (quality === this.poseQuality) return;
     this.poseQuality = quality;
     this.poseImage = this.poseWorld = null;
+    this.owner.reset();
+    this.syncBodies();
     const model = !quality ? null : (await exists(POSE_LOCAL(quality))) ? POSE_LOCAL(quality) : POSE_REMOTE(quality);
     if (this.mode === 'worker') {
       this.loadPause.begin('pose', performance.now());   // ended by 'poseReady'
@@ -157,7 +171,7 @@ export class FaceTracker {
     const opts = (delegate) => ({
       baseOptions: { modelAssetPath: model, delegate },
       runningMode: 'VIDEO',
-      numPoses: 1,
+      numPoses: this._bodies,
       minPoseDetectionConfidence: 0.5,
       minPosePresenceConfidence: 0.5,
       minTrackingConfidence: 0.5,
@@ -242,6 +256,8 @@ export class FaceTracker {
     this.raw = null;
     this.landmarks = this.lastLandmarks = null;
     this.poseImage = this.poseWorld = null;
+    this.owner.reset();
+    this.syncBodies();
     this.handsImage = null;
     this._gen++;               // results still in flight belong to the old stream
     this._busy = false; this._pending = false; this._result = null;
@@ -313,7 +329,7 @@ export class FaceTracker {
     if (this.pose && this._poseTick >= this._bodyEvery) {
       this._poseTick = 0;
       const pr = this.pose.detectForVideo(v, ts);
-      pose = { image: pr.landmarks?.[0] ?? null, world: pr.worldLandmarks?.[0] ?? null };
+      pose = (pr.landmarks || []).map((image, i) => ({ image, world: pr.worldLandmarks?.[i] ?? null }));
       poseRan = true;
       poseMs = performance.now() - tFace;
     }
@@ -439,8 +455,10 @@ export class FaceTracker {
     this.faceMs += (faceMs - this.faceMs) * 0.1;
     if (poseRan) {
       this.poseT = this.sampleT;
-      this.poseImage = pose?.image ?? null;
-      this.poseWorld = pose?.world ?? null;
+      const mine = this.owner.pick(pose, face?.landmarks, this.sampleT, this.onlyMine);   // same frame as the face
+      this.poseImage = mine?.image ?? null;
+      this.poseWorld = mine?.world ?? null;
+      this.syncBodies();
       this.poseMs += (poseMs - this.poseMs) * 0.1;
     }
     this.countFps(now, true);
