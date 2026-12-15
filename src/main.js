@@ -61,7 +61,7 @@ class App {
     this.tracker.onEnded = () => this.reconnectCamera();
     this.filter = new PoseFilter();
     this.armFilter = new ArmFilter();
-    this.poses = new PosePlayer();   // preset poses (keys 1-8), blended over tracking
+    this.poses = new PosePlayer();   // preset poses (keys 1-9, 0, -, =), blended over tracking
     this.bodyPacer = new BodyPacer();
     this.occlusion = new OcclusionGate();
     this.legFilter = new LegFilter();
@@ -271,7 +271,8 @@ class App {
     }
     this.updateMouth(pose, now, dt);
     pose = this.autoBlink(pose, now);
-    pose = this.poses.apply(pose, this.settings, dt, now / 1000);
+    pose = this.poses.apply(pose, this.settings, dt);
+    if (this.shownPose !== this.poses.active) this.poseChanged();   // some poses end by themselves
     if (this.settings.audio.mouthOff) pose = { ...pose, mouthLevel: 0, talk: 0 };   // poses can open it too
     const forced = this.editor.previewState();
     if (forced) pose = { ...pose, blinkR: forced.eyeR, blinkL: forced.eyeL, mouthLevel: forced.mouth, gaze: forced.gaze || 0, talk: 0 };
@@ -342,6 +343,8 @@ class App {
       }
       if (r.torso?.q) { p.torso.q.fromArray(r.torso.q); p.torso.w = r.torso.w ?? 0; p.torso.seen = !!r.torso.seen; }
       else { p.torso.w = 0; p.torso.seen = false; }
+      const b = r.body;
+      p.body = b ? { x: b.x, y: b.y, yaw: b.yaw, pitch: b.pitch, q: (p.body?.q || new THREE.Quaternion()).fromArray(b.q) } : null;
     }
     this.followCamera(p);
     this.avatar.update(p, this.settings);
@@ -499,7 +502,12 @@ class App {
   headFrame(pose) {
     const head = this.avatar.groups.head;
     head.updateWorldMatrix(true, false);
-    return { pivot: head.getWorldPosition(new THREE.Vector3()), q: headTurn(pose) };
+    // Without what a preset pose adds: the camera follows you, not the dancing.
+    const b = pose.body, pivot = head.getWorldPosition(new THREE.Vector3());
+    if (!b) return { pivot, q: headTurn(pose) };
+    const k = this.avatar.root.scale.x;
+    pivot.x -= b.x * k; pivot.y -= b.y * k;
+    return { pivot, q: headTurn({ ...pose, headYaw: pose.headYaw - b.yaw, headPitch: pose.headPitch - b.pitch }) };
   }
   /** Camera follow: remember where the camera is relative to the head now, as if facing forward. */
   anchorFollow(pose = this.pose || {}) {
@@ -527,6 +535,12 @@ class App {
   /** Preset poses: a key or the panel button turns one on; again (or another pose) turns it off. */
   togglePose(id) {
     this.poses.toggle(id);
+    this.poseChanged();
+  }
+
+  /** Show on the buttons which pose is on. */
+  poseChanged() {
+    this.shownPose = this.poses.active;
     this.updatePoseButtons?.();
     this.homePoses?.();
   }

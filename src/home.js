@@ -9,6 +9,7 @@ import { POSES } from './poses.js';
 const POSE_NAMES = {
   wave: 'Acenar', behindHead: 'Susto', cheer: 'Comemorar', heart: 'Coração',
   think: 'Pensando', facepalm: 'Mão na testa', shrug: 'Sei lá', clap: 'Aplaudir',
+  dab: 'Dab', dance: 'Dançar', flex: 'Muque', bow: 'Reverência',
 };
 
 /** Performance tiers: what each choice in the footer sets. */
