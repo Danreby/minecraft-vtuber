@@ -82,7 +82,9 @@
     .fe-swatches { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
     #face-editor .fe-swatches button { width: 20px; height: 20px; padding: 0; border: 1px solid #0006; border-radius: 4px; }
     .fe-hint { color: #8a91a2; font-size: 11px; margin: 8px 0 0; }
-    #cape-picker { right: 340px; top: 12px; width: 330px; padding: 10px 12px 12px; border-radius: 10px; background: #161922f2; box-shadow: 0 10px 34px #000a; display: none; z-index: 8; max-height: calc(100vh - 40px); overflow: auto; position: fixed; }
+    /* Zooms with the UI size like the settings panel; zoom scales its own offsets too, so they're divided by it.
+       Sits left of the panel (320px × UI size), and above it when the window is too narrow (lil-gui: 1001). */
+    #cape-picker { --s: var(--ui-scale, 1); zoom: var(--s); right: max(calc(12px / var(--s)), min(calc(20px / var(--s) + 320px), calc((100vw - 12px) / var(--s) - 330px))); top: 12px; width: 330px; max-width: calc((100vw - 24px) / var(--s)); box-sizing: border-box; padding: 10px 12px 12px; border-radius: 10px; background: #161922f2; box-shadow: 0 10px 34px #000a; display: none; z-index: 1100; max-height: calc((100vh - 40px) / var(--s)); overflow: auto; position: fixed; }
     #cape-picker button { font: inherit; color: #e8e9ee; background: #2a2f3d; border: 1px solid #3a4152; border-radius: 6px; cursor: pointer; }
     #cape-picker .fe-x { padding: 1px 7px; }
     .cp-search { width: 100%; box-sizing: border-box; font: inherit; color: #e8e9ee; background: #2a2f3d; border: 1px solid #3a4152; border-radius: 6px; padding: 5px 8px; margin-bottom: 8px; }
