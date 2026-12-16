@@ -249,7 +249,7 @@ class App {
     const cover = t.running && t.bodyOn ? handOverFace(t.landmarks ?? t.lastLandmarks, t.poseImage) : 0;
     const occluded = this.occlusion.update(cover, now);
     let pose = this.filter.update(t.running ? t.raw : null, this.settings, dt, now, t.seq, occluded);
-    pose.arms = this.armFilter.update(this.tracker.running ? this.tracker.poseImage : null, this.tracker.poseWorld, this.settings, dt, now, this.tracker.poseT);
+    pose.arms = this.armFilter.update(this.tracker.running ? this.tracker.poseImage : null, this.tracker.poseWorld, this.settings, dt, now, this.tracker.poseT, this.tracker.aspect);
     pose.legs = this.legFilter.update(this.tracker.running ? this.tracker.poseImage : null, this.tracker.poseWorld, this.settings, dt);
     pose.torso = this.torsoFilter.update(this.tracker.running ? this.tracker.poseImage : null, this.tracker.poseWorld, this.settings, dt);
     if (this.tracker.running && this.tracker.bodyOn) {

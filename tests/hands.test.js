@@ -87,3 +87,15 @@ test('two hands never share one side when only one wrist is visible', async () =
   assert.strictEqual(r.left.seen && r.right.seen, true, JSON.stringify(r));
   assert.strictEqual([r.left.closed, r.right.closed].filter(Boolean).length, 1);
 });
+
+test("someone else's hand does not open or close yours", async () => {
+  const { HandTracker } = await load();
+  const settings = { tracking: { mirror: false }, arms: { minVisibility: 0.5 }, items: { handThreshold: 1.3 } };
+  const pose = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, visibility: 1, presence: 1 }));
+  pose[15] = { x: 0.7, y: 0.6, visibility: 1, presence: 1 }; pose[16] = { x: 0.4, y: 0.6, visibility: 1, presence: 1 };
+  const seen = (r) => r.left.seen || r.right.seen;
+  assert.ok(!seen(new HandTracker().update([{ landmarks: hand(1, 0.05, 0.3), score: 0.9 }], pose, settings, 0)));
+  assert.ok(seen(new HandTracker().update([{ landmarks: hand(1, 0.72, 0.62), score: 0.9 }], pose, settings, 0)));
+  pose[16].visibility = 0.1;
+  assert.ok(seen(new HandTracker().update([{ landmarks: hand(1, 0.05, 0.3), score: 0.9 }], pose, settings, 0)), 'a wrist is hidden: it could be yours');
+});

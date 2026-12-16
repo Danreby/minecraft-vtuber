@@ -39,6 +39,17 @@ const centre = (lm) => {
   return { x: x / lm.length, y: y / lm.length };
 };
 
+/**
+ * Is this one of the streamer's hands? When both of their wrists are clearly in view, a hand far from
+ * both belongs to someone else.
+ */
+export function isOwnHand(lm, poseImage, minVisibility) {
+  const wrists = Object.values(WRIST).map((i) => poseImage?.[i]);
+  if (!wrists.every((w) => w && (w.visibility ?? 1) >= minVisibility && (w.presence ?? 1) >= 0.5)) return true;   // can't tell
+  const size = Math.max(0.05, Math.hypot(lm[9].x - lm[0].x, lm[9].y - lm[0].y));   // wrist to middle knuckle
+  return wrists.some((w) => Math.hypot(w.x - lm[0].x, w.y - lm[0].y) < size * 2.5);
+}
+
 /** The model side ('left' | 'right') a detected hand belongs to. */
 export function handSide(lm, poseImage, { mirror, minVisibility }) {
   const wrist = lm[0];
@@ -66,7 +77,7 @@ export class HandTracker {
   update(hands, poseImage, settings, t) {
     const opts = { mirror: settings.tracking.mirror, minVisibility: settings.arms.minVisibility };
     const found = { left: null, right: null };
-    const list = (hands || []).filter((h) => h?.landmarks?.length);
+    const list = (hands || []).filter((h) => h?.landmarks?.length && isOwnHand(h.landmarks, poseImage, opts.minVisibility));
     for (const h of list) {
       let side = handSide(h.landmarks, poseImage, opts);
       if (found[side]) {

@@ -92,6 +92,9 @@ export class FaceTracker {
     else this.pose?.setOptions({ numPoses: this._bodies }).catch((e) => console.warn(e));
   }
 
+  /** Width / height of the webcam picture. */
+  get aspect() { return this.video.videoWidth / this.video.videoHeight; }
+
   /** Is body (arm) tracking switched on? */
   get bodyOn() { return this.mode === 'worker' ? !!this.poseQuality : !!this.pose; }
 
