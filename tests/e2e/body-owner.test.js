@@ -63,14 +63,39 @@ test('arms that are not in view stay at rest', async () => {
   await start(page, [{ arms: 'up', hideLeft: true }]);
   for (const [name, people, opts, side] of [
     ['no left arm', [{ arms: 'up', hideLeft: true }], {}, 'left'],
-    ['desk over the forearms', [{ arms: 'down' }], { desk: true }, 'both'],
   ]) {
     await page.evaluate(([p, o]) => peopleCam.show(p, o), [people, opts]);
     await page.waitForTimeout(2500);
     let left = 0, right = 0, s;
     for (let i = 0; i < 20; i++) { s = await state(page); left += s.left; right += s.right; await page.waitForTimeout(100); }
-    assert.equal(left, 0, `${name}: ${JSON.stringify(s)}`);
-    if (side === 'both') assert.equal(right, 0, `${name}: ${JSON.stringify(s)}`);
+    assert.equal({ left, right }[side], 0, `${name}: ${JSON.stringify(s)}`);
   }
+  await page.close();
+});
+
+test('the avatar\'s arms point where yours do; hidden behind a desk they hang down', async () => {
+  const page = await open();
+  await start(page, [{ arms: 'up' }]);
+  await page.waitForFunction(() => app.pose.arms.left.w > 0.95 && app.pose.arms.right.w > 0.95, null, { timeout: 20000 });
+  await page.waitForTimeout(1000);
+  const measure = () => page.evaluate(async () => {
+    const { Vector3 } = await import('three');
+    const deg = (a, b) => a.angleTo(b) * 57.3, out = {};
+    for (const [side, s] of [['left', 1], ['right', -1]]) {
+      const a = app.pose.arms[side], down = () => new Vector3(0, -1, 0);
+      const u = down().applyQuaternion(a.q), f = down().applyQuaternion(a.qe).applyQuaternion(a.q);
+      out[side] = { w: a.w, upper: deg(u, new Vector3(s * 0.23, -0.12, 0.05)), fore: deg(f, new Vector3(s * 0.03, 0.27, 0.05)), drop: f.y };
+    }
+    return out;
+  });
+  const up = await measure();
+  for (const side of ['left', 'right']) {
+    assert.ok(up[side].upper < 15, `${side} upper arm: ${JSON.stringify(up)}`);
+    assert.ok(up[side].fore < 20, `${side} forearm: ${JSON.stringify(up)}`);
+  }
+  await page.evaluate(() => peopleCam.show([{ arms: 'down' }], { desk: true }));
+  await page.waitForTimeout(3500);
+  const desk = await measure();
+  for (const side of ['left', 'right']) assert.ok(desk[side].w < 0.05 || desk[side].drop < -0.7, `${side}: ${JSON.stringify(desk)}`);
   await page.close();
 });
