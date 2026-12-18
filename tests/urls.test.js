@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { sameOrigin } = require('../electron/urls.js');
+const { sameOrigin, isOutputWindow } = require('../electron/urls.js');
 
 const ORIGIN = 'http://localhost:8417';
 
@@ -14,4 +14,12 @@ test('rejects look-alike hosts and ports', () => {
   assert.strictEqual(sameOrigin('http://localhost:84170/', ORIGIN), false);
   assert.strictEqual(sameOrigin('https://localhost:8417/', ORIGIN), false);
   assert.strictEqual(sameOrigin('not a url', ORIGIN), false);
+});
+
+test('only the app\'s own green overlay opens as the output window', () => {
+  assert.strictEqual(isOutputWindow('http://localhost:8417/overlay?green', ORIGIN), true);
+  assert.strictEqual(isOutputWindow('http://localhost:8417/overlay', ORIGIN), false);
+  assert.strictEqual(isOutputWindow('http://localhost:8417/?green', ORIGIN), false);
+  assert.strictEqual(isOutputWindow('http://evil.com/overlay?green', ORIGIN), false);
+  assert.strictEqual(isOutputWindow('not a url', ORIGIN), false);
 });

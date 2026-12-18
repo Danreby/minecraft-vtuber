@@ -3,7 +3,8 @@
 // Units: 1 world unit = 1 Minecraft pixel. The model faces +Z, Y is up,
 // feet at y = 0. The character's right side is at -X.
 import * as THREE from 'three';
-import { composeState, eyeLayout } from './faces.js';
+import { composeState, eyeLayout, skinTone } from './faces.js';
+import { FaceRig, rigInput, mouthRow } from './facerig.js';
 import { EyeMotion } from './eye-motion.js';
 import { irisRects, lidRects, eyeBox } from './eye-shapes.js';
 import { Nametag } from './nametag.js';
@@ -269,6 +270,9 @@ export class Avatar {
     this.irises = [];               // floating irises: { mesh, eye } per eye (see buildIrises)
     this.eyeMotion = new EyeMotion();
     this.eyeT = null;
+    // The designed face (Face designer): a layer just in front of the face, moved by the same eye motion.
+    this.faceRig = new FaceRig();
+    g.head.add(this.faceRig.mesh);
     // Sits in world space (added to the scene by the host), positioned each frame from the head pivot.
     this.nametag = new Nametag();
   }
@@ -286,6 +290,8 @@ export class Avatar {
     this.headDef = defs.head;
     this.eyes = settings.model.floatingEyes !== false ? eyeLayout(skin, m.showOuter) : null;
     if (this.eyes && !this.eyes.eyes.length) this.eyes = null;   // eyes this skin can't move: pixel faces instead
+    this.tone = skinTone(skin, m.showOuter);   // the designed face's "cover" colour
+    this.faceRig.mesh.position.z = 3.5 + m.voxelSize / 2 + 0.005;   // just in front of the face voxels, under the hat layer
     this.invalidateFaces();
     // Elbow joint: the row (counted from the shoulder, 0 = top) that stretches.
     // Arm groups pivot at the shoulder; the arm's top is at y = 2.
@@ -430,8 +436,12 @@ export class Avatar {
 
   setFace(state) {
     // Floating irises draw the iris themselves: the face shows the white of the eye under them, no pixel gaze.
-    if (this.eyes) state = { ...state, gaze: 0, whites: this.eyes.whites };
-    const key = `${+!!state.eyeR}${+!!state.eyeL}${state.mouth | 0}${Math.sign(state.gaze || 0)}${this.eyes ? 'f' : ''}`;
+    // Designed eyes draw the whole eye: the face under them is the Default face (composeState).
+    const designed = !!state.designedEyes || !!state.designedMouth;
+    if (state.designedEyes) state = { ...state, gaze: 0, eyeR: false, eyeL: false };
+    else if (this.eyes) state = { ...state, gaze: 0, whites: this.eyes.whites };
+    const split = designed && !!state.designedEyes !== !!state.designedMouth ? state.split : '';
+    const key = `${+!!state.eyeR}${+!!state.eyeL}${state.mouth | 0}${Math.sign(state.gaze || 0)}${this.eyes && !state.designedEyes ? 'f' : ''}${+!!state.designedEyes}${+!!state.designedMouth}${split}`;
     if (key === this.faceKey || !this.meshes.head) return;
     let geo = this.faceCache.get(key);
     if (!geo) {
@@ -475,16 +485,26 @@ export class Avatar {
    * Move each iris inside its eye and lower each eyelid. Returns which eyes are fully shut, so the face
    * shows its painted blink there instead.
    */
-  placeIrises(pose, settings) {
-    if (!this.irises.length) return null;
+  /**
+   * Step the eye motion (where the irises sit, how far each eyelid is down) to this pose. It moves the
+   * floating irises and the designed face's pupils and eyelids alike.
+   */
+  stepEyes(pose, settings) {
     const dt = this.eyeT === null ? 0 : pose.t - this.eyeT;
     this.eyeT = pose.t;
-    const m = this.eyeMotion;
-    m.update(dt, {
+    this.eyeMotion.update(dt, {
       target: pose.gazeX || 0, targetY: pose.gazeY || 0, tracked: !!pose.eyesTracked,
       idle: settings.animation.eyeIdle ?? 1, headYaw: pose.headYaw || 0, headPitch: pose.headPitch || 0,
       lidL: pose.lidL ?? (pose.blinkL ? 1 : 0), lidR: pose.lidR ?? (pose.blinkR ? 1 : 0),
     });
+    return this.eyeMotion;
+  }
+
+  placeIrises(pose, settings, hidden = false) {
+    if (!this.irises.length) return null;
+    for (const it of this.irises) it.mesh.visible = !hidden;
+    if (hidden) return null;
+    const m = this.eyeMotion;
     const u = Math.max(-1, Math.min(1, m.x)), w = Math.max(-1, Math.min(1, m.y));
     const shut = {};
     for (const it of this.irises) {
@@ -627,10 +647,16 @@ g.head.quaternion.copy(_headQ);
     g.cape.visible = settings.cape.show;
     this.updateCape(t, settings);
 
-    const shut = this.placeIrises(pose, settings);
-    this.setFace(shut
+    // The designed face takes over the eyes and / or the mouth; the floating irises step aside for designed eyes.
+    const rig = settings.face.rig, noMouth = !!settings.audio?.mouthOff;
+    const dEyes = !!rig?.useEyes, dMouth = !!rig?.useMouth && !noMouth;
+    const motion = this.stepEyes(pose, settings);
+    const shut = this.placeIrises(pose, settings, dEyes);
+    this.faceRig.update(rig, rigInput(pose, motion), this.tone, settings.model, noMouth);
+    const face = shut
       ? { eyeR: shut.R ?? pose.blinkR, eyeL: shut.L ?? pose.blinkL, mouth: pose.mouthLevel, gaze: pose.gaze }
-      : { eyeR: pose.blinkR, eyeL: pose.blinkL, mouth: pose.mouthLevel, gaze: pose.gaze });
+      : { eyeR: pose.blinkR, eyeL: pose.blinkL, mouth: pose.mouthLevel, gaze: pose.gaze };
+    this.setFace({ ...face, mouth: dMouth ? 0 : face.mouth, designedEyes: dEyes, designedMouth: dMouth, split: dEyes !== dMouth ? mouthRow(rig) : undefined });
     // Hair motion: the outer layer trails the head (see updateHair).
     if (this.hairBones) this.updateHair(pose, settings.model.hairAmount);
   }

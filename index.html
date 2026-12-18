@@ -23,7 +23,9 @@
     #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
     #bg { position: fixed; inset: 0; overflow: hidden; display: none; }
     #bg .bg-img, #bg video { position: absolute; inset: 0; width: 100%; height: 100%; }
-    .lil-gui.lil-root { --background-color: #161922ee; --widget-color: #2a2f3d; --hover-color: #343a4b; --focus-color: #3d4458; --number-color: #7fd4c4; --string-color: #f2c57c; --title-background-color: #0f1117; --font-size: 12px; --input-font-size: 12px; --widget-height: 22px; --name-width: 48%; max-height: calc(100vh - 16px); overflow-y: auto; top: 8px !important; right: 8px !important; border-radius: 8px; box-shadow: 0 8px 30px #0008; }
+    .lil-gui.lil-root { --background-color: #161922ee; --widget-color: #2a2f3d; --hover-color: #343a4b; --focus-color: #3d4458; --number-color: #7fd4c4; --string-color: #f2c57c; --title-background-color: #0f1117; --font-size: 12px; --input-font-size: 12px; --widget-height: 22px; --name-width: 48%; zoom: var(--ui-scale, 1); max-height: calc((100vh - 16px) / var(--ui-scale, 1)); overflow-y: auto; top: 8px !important; right: 8px !important; border-radius: 8px; box-shadow: 0 8px 30px #0008; }
+    .lil-gui input.gui-search { display: block; box-sizing: border-box; width: calc(100% - 12px); margin: 6px; padding: 4px 8px; height: var(--widget-height); border: 0; border-radius: 4px; background: var(--widget-color); color: #eee; font: inherit; }
+    .lil-gui input.gui-search:focus { outline: 1px solid var(--focus-color); background: var(--focus-color); }
     .hud { position: fixed; z-index: 5; }
     #preview { left: 12px; bottom: 12px; width: 220px; border-radius: 8px; overflow: hidden; box-shadow: 0 6px 24px #0009; background: #000; display: none; }
     #preview video { width: 100%; display: block; }
@@ -52,6 +54,38 @@
     #face-editor { left: 12px; top: 112px; width: 300px; padding: 10px 12px 12px; border-radius: 10px; background: #161922f2; box-shadow: 0 10px 34px #000a; display: none; z-index: 8; max-height: calc(100vh - 130px); overflow-y: auto; }
     #face-editor button, #face-editor select { font: inherit; font-size: 12px; color: #e8e9ee; background: #2a2f3d; border: 1px solid #3a4152; border-radius: 5px; padding: 4px 7px; cursor: pointer; }
     #face-editor button:hover { background: #343a4b; }
+    /* Face designer (studio.js) */
+    #studio { position: fixed; inset: 0; z-index: 2050; display: none; flex-direction: column; background: #12151c; color: #e8e9ee; }
+    #studio header { display: flex; align-items: center; gap: 16px; padding: 10px 16px; background: #0f1117; border-bottom: 1px solid #2a2f3d; }
+    #studio header b { font-size: 15px; } #studio .st-gap { flex: 1; }
+    #studio button, #studio select, #studio input[type=number] { font: inherit; font-size: 12px; color: #e8e9ee; background: #2a2f3d; border: 1px solid #3a4152; border-radius: 6px; padding: 5px 9px; cursor: pointer; }
+    #studio input[type=number] { width: 48px; cursor: text; }
+    #studio button:hover { background: #343a4b; }
+    #studio button.on { background: #1f5f56; border-color: #7fd4c4; }
+    #studio [hidden] { display: none !important; }
+    .st-body { flex: 1; display: flex; gap: 20px; padding: 16px; overflow: auto; }
+    .st-parts { display: flex; flex-direction: column; gap: 6px; width: 150px; flex: none; }
+    .st-sides { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; padding-top: 14px; border-top: 1px solid #2a2f3d; }
+    .st-paint { width: 360px; flex: none; }
+    .st-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px; }
+    .st-help, .st-hint { color: #b9bfcc; font-size: 12px; margin: 0 0 10px; }
+    .st-grid-wrap { display: grid; place-items: center; min-height: 200px; padding: 8px; background: #0b0d12; border-radius: 8px; }
+    .st-grid { image-rendering: pixelated; cursor: crosshair; touch-action: none; max-width: 100%; }
+    .st-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
+    #studio [data-tool=pick] { display: inline-flex; align-items: center; gap: 5px; }
+    #studio.picking .st-face { cursor: crosshair; }
+    .st-color { width: 34px; height: 28px; padding: 0; border: none; background: none; cursor: pointer; }
+    .st-swatches { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 10px; }
+    #studio .st-swatches button { width: 22px; height: 22px; padding: 0; border: 1px solid #0006; border-radius: 4px; }
+    .st-view { flex: 1; min-width: 300px; max-width: 520px; }
+    .st-face { width: 384px; max-width: 100%; aspect-ratio: 1; image-rendering: pixelated; border-radius: 8px; background: #000; cursor: move; touch-action: none; display: block; margin-bottom: 6px; }
+    .st-opts, .st-test { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; padding-top: 12px; border-top: 1px solid #2a2f3d; }
+    .st-f { display: grid; grid-template-columns: 1fr 160px 64px; gap: 8px; align-items: center; font-size: 12px; }
+    .st-f select, .st-f input[type=color] { grid-column: span 2; }
+    .st-f input[type=checkbox] { justify-self: start; }
+    #studio .st-f .st-num { width: 64px; box-sizing: border-box; padding: 3px 4px; cursor: text; color: #7fd4c4; font: 11px ui-monospace, Consolas, monospace; }
+    #studio .st-fit { margin-left: 4px; }
+    #studio input:focus-visible, #studio button:focus-visible, #studio select:focus-visible { outline: 2px solid #7fd4c4; outline-offset: 1px; }
     #face-editor button.on { background: #1f5f56; border-color: #7fd4c4; }
     .fe-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
     .fe-head b { font-size: 14px; } .fe-sub { color: #9aa1b2; font-size: 11px; flex: 1; }

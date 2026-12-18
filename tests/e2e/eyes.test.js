@@ -26,7 +26,12 @@ test('eyelids follow how closed each eye is, and a shut eye shows its painted bl
     const av = app.avatar;
     av.eyeMotion.reset(); av.eyeT = null;
     let shut;
-    for (let i = 0; i < 40; i++) shut = av.placeIrises({ t: 100 + i / 60, headYaw: 0, headPitch: 0, lidL: 0, lidR, gazeX: 0, gazeY: 0, eyesTracked: true }, { animation: { eyeIdle: 0 } });
+    const settings = { animation: { eyeIdle: 0 } };
+    for (let i = 0; i < 40; i++) {
+      const pose = { t: 100 + i / 60, headYaw: 0, headPitch: 0, lidL: 0, lidR, gazeX: 0, gazeY: 0, eyesTracked: true };
+      av.stepEyes(pose, settings);   // the eye motion steps once a frame; the designed face reads it too
+      shut = av.placeIrises(pose, settings);
+    }
     return { shut, lid: Object.fromEntries(av.irises.map((i) => [i.eye.side, +i.lid.toFixed(2)])), vis: Object.fromEntries(av.irises.map((i) => [i.eye.side, i.mesh.visible])) };
   }, lidR);
   const half = await run(0.5);

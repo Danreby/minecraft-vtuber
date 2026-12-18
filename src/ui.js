@@ -48,7 +48,11 @@ export function buildGui(app) {
 
   // ---- Faces
   const fFace = gui.addFolder('Expressions (faces)');
-  fFace.add({ open: () => app.editor.toggle(true) }, 'open').name('✏️ Open face editor');
+  fFace.add({ open: () => app.studio.toggle(true) }, 'open').name('🎨 Open face designer');
+  // Turned on the first time, the designed face is made from your skin (face-fit.js).
+  app.rigCtrls = [fFace.add(s.face.rig, 'useEyes').name('Use designed eyes').onChange(() => app.designedFaceToggled()),
+    fFace.add(s.face.rig, 'useMouth').name('Use designed mouth').onChange(() => app.designedFaceToggled())];
+  fFace.add({ open: () => app.editor.toggle(true) }, 'open').name('✏️ Open face editor (paints the skin)');
 
   // ---- Nametag
   const fTag = gui.addFolder('Nametag');
@@ -254,6 +258,8 @@ export function buildGui(app) {
   fObs.add(obsInfo, 'url').name('Browser Source URL').disable();
   fObs.add({ copy: () => app.copyOverlayUrl() }, 'copy').name('📋 Copy overlay URL');
   fObs.add(s.obs, 'transparent').name('Transparent background in OBS').onChange(save);
+  // The overlay in its own window, on green, for Window Capture (OBS, Discord, Zoom, ...) with a Chroma Key.
+  fObs.add({ x: () => window.open('/overlay?green', 'output', 'width=1280,height=720') }, 'x').name('🟩 Open output window (green)');
 
   // ---- Performance
   const fPerf = gui.addFolder('Performance');
@@ -272,6 +278,15 @@ export function buildGui(app) {
   fPerf.add(s.perf, 'shadowSize', { 'Low (512)': 512, 'Medium (1024)': 1024, 'High (2048)': 2048, 'Ultra (4096)': 4096 }).name('Shadow quality').onChange(relight);
   fPerf.close();
 
+  // ---- Accessibility
+  const fA11y = gui.addFolder('Accessibility');
+  // Zooms the whole panel (index.html: --ui-scale), so controls grow with their text and stay usable.
+  // Clamped: a settings file with a huge size would push the slider (and Reset) off the screen.
+  const textSize = () => document.documentElement.style.setProperty('--ui-scale', Math.min(2, Math.max(0.8, +s.accessibility.textSize || 1)));
+  fA11y.add(s.accessibility, 'textSize', 0.8, 2, 0.05).name('Text size').onChange(() => { textSize(); save(); });
+  textSize();
+  fA11y.close();
+
   // ---- Presets
   const fPre = gui.addFolder('Save / load settings');
   fPre.add({ x: () => app.exportSettings() }, 'x').name('💾 Export settings file');
@@ -279,5 +294,32 @@ export function buildGui(app) {
   fPre.add({ x: () => app.resetAll() }, 'x').name('↺ Reset everything');
   fPre.close();
 
+  addSearch(gui);
   return gui;
+}
+
+/** A search box at the top: shows only settings (or whole sections) whose name matches, with their sections open. */
+function addSearch(gui) {
+  const box = document.createElement('input');
+  box.type = 'search'; box.className = 'gui-search'; box.placeholder = 'Search settings…';
+  box.setAttribute('aria-label', 'Search settings');
+  gui.$children.prepend(box);
+  let wasOpen = null;   // which sections were open before searching, to put back when the box is cleared
+  // hit: this folder's title (or a parent's) matched, so everything inside shows.
+  const filter = (folder, q, hit) => {
+    let any = false;
+    for (const f of folder.folders) {
+      const self = hit || f._title.toLowerCase().includes(q), v = filter(f, q, self) || self;
+      f.show(v); f.open(v); any ||= v;
+    }
+    for (const c of folder.controllers) { const v = hit || c._name.toLowerCase().includes(q); c.show(v); any ||= v; }
+    return any;
+  };
+  box.addEventListener('input', () => {
+    const q = box.value.trim().toLowerCase();
+    if (q) { wasOpen ||= new Map(gui.foldersRecursive().map((f) => [f, !f._closed])); filter(gui, q, false); return; }
+    for (const c of gui.controllersRecursive()) c.show();
+    for (const f of gui.foldersRecursive()) f.show().open(wasOpen?.get(f) ?? false);
+    wasOpen = null;
+  });
 }
