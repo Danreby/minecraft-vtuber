@@ -80,6 +80,7 @@ export function packPose(p, t) {
     headYaw: p.headYaw, headPitch: p.headPitch, headRoll: p.headRoll, lean: p.lean,
     blinkL: p.blinkL, blinkR: p.blinkR, mouthLevel: p.mouthLevel, gaze: p.gaze || 0, gazeX: +(p.gazeX || 0).toFixed(3), gazeY: +(p.gazeY || 0).toFixed(3), lidL: +(p.lidL || 0).toFixed(3), lidR: +(p.lidR || 0).toFixed(3), eyesTracked: !!p.eyesTracked,
     browL: +(p.browL || 0).toFixed(3), browR: +(p.browR || 0).toFixed(3), smile: +(p.smile || 0).toFixed(3), talk: p.talk,
+    browTiltL: +(p.browTiltL || 0).toFixed(3), browTiltR: +(p.browTiltR || 0).toFixed(3),
     arms: p.arms && { left: arm(p.arms.left), right: arm(p.arms.right) },
     hands: p.hands && { left: { closed: !!p.hands.left.closed, seen: !!p.hands.left.seen }, right: { closed: !!p.hands.right.closed, seen: !!p.hands.right.seen } },
     legs: p.legs && { left: leg(p.legs.left), right: leg(p.legs.right) },

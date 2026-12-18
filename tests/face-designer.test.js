@@ -87,7 +87,7 @@ test('the pupils follow the floating eyes\' motion when there is one, the pose o
   assert.deepStrictEqual([plain.browL, plain.browR, plain.smile], [0.5, -1, 0.7]);
   const moved = rigInput(pose, { x: -0.8, y: 0.5, lid: { L: 0.3, R: 0.6 } });
   assert.deepStrictEqual([moved.gx, moved.gy, moved.lidL, moved.lidR], [-0.8, -0.5, 0.3, 0.6]);
-  assert.deepStrictEqual(rigInput({}), { gx: 0, gy: 0, browL: 0, browR: 0, smile: 0, lidL: 0, lidR: 0, level: 0, open: 0 });
+  assert.deepStrictEqual(rigInput({}), { gx: 0, gy: 0, browL: 0, browR: 0, tiltL: 0, tiltR: 0, smile: 0, lidL: 0, lidR: 0, level: 0, open: 0 });
 });
 
 test('a mirrored eye swaps its look ranges: more room on the left of one eye is on the right of the other', async () => {
@@ -132,19 +132,19 @@ test('eyebrows and smile: relative to the calibrated face, mirrored, eased, and 
   const { PoseFilter, expressionValues } = await import('../src/tracking.js');
   const { DEFAULTS } = await import('../src/settings.js');
   assert.deepStrictEqual(expressionValues({ browInnerUp: 0.4, browOuterUpLeft: 0.6, browDownRight: 0.3, mouthSmileLeft: 0.8, mouthSmileRight: 0.6 }),
-    { browL: 0.5, browR: 0.2 - 0.3, smile: 0.7 });
+    { browL: 0.5, browR: 0.2 - 0.3, browTiltL: 0.4 - 0.6, browTiltR: 0.4 - 0.3, smile: 0.7 });
   const s = DEFAULTS(); s.tracking.mirror = false;
   s.tracking.neutral = { yaw: 0, pitch: 0, roll: 0, x: 0, y: 0, gaze: 0, gazeY: 0, browL: 0.1, browR: 0.1, smile: 0.05 };
   const f = new PoseFilter();
   const raw = (t) => ({ yaw: 0, pitch: 0, roll: 0, x: 0, y: 0, z: 0, blinkL: 0.05, blinkR: 0.05, jaw: 0, gaze: 0, gazeY: 0, t, browL: 0.4, browR: 0.1, smile: 0.4 });
   let p, now = 0;
   p = f.update(raw(now += 33), s, 1 / 30, now, 1);
-  assert.ok(p.browL > 0 && p.browL < 0.75, `eased, not jumped: ${p.browL}`);
+  assert.ok(p.browL > 0 && p.browL < 0.9, `eased, not jumped: ${p.browL}`);
   for (let i = 2; i < 40; i++) p = f.update(raw(now += 33), s, 1 / 30, now, i);
-  assert.ok(Math.abs(p.browL - 0.75) < 0.02 && Math.abs(p.browR) < 0.02 && Math.abs(p.smile - 0.7) < 0.02, JSON.stringify(p));
+  assert.ok(Math.abs(p.browL - 0.9) < 0.02 && Math.abs(p.browR) < 0.02 && Math.abs(p.smile - 0.7) < 0.02, JSON.stringify(p));
   s.tracking.mirror = true;
   for (let i = 40; i < 80; i++) p = f.update(raw(now += 33), s, 1 / 30, now, i);
-  assert.ok(Math.abs(p.browR - 0.75) < 0.02 && Math.abs(p.browL) < 0.02, 'mirrored: the other eyebrow');
+  assert.ok(Math.abs(p.browR - 0.9) < 0.02 && Math.abs(p.browL) < 0.02, 'mirrored: the other eyebrow');
   for (let i = 0; i < 40; i++) p = f.update(null, s, 1 / 30, now += 33, 80);
   assert.ok(Math.abs(p.browR) < 0.02 && Math.abs(p.smile) < 0.02, 'no face: back to rest');
 });

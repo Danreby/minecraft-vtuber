@@ -43,7 +43,7 @@ const rightEye = () => ({
   closed: { w: 2, h: 0.5, sprite: sprite(['........', '########'], { '#': '#cdaaa7' }) },   // centred on the eye
   pupil: { show: true, clip: true, dx: 0.5, dy: 0, w: 1, h: 1, rangeLeft: 0.5, rangeRight: 0.5, rangeY: 0.3,
     sprite: sprite(['#####', '#####', '#####', '#####', '#####'], { '#': '#9e6873' }) },
-  brow: { show: true, dx: 0, dy: -1, w: 2, h: 0.65, raise: 0.4, lower: 0.3,
+  brow: { show: true, dx: 0, dy: -1, w: 2, h: 0.65, raise: 0.7, lower: 0.5, tilt: 0.8,
     sprite: sprite(['####++++', '####++++', '####++++', '####++++'], { '#': '#694b51', '+': '#50323a' }) },
 });
 
@@ -110,7 +110,7 @@ export function rigInput(pose, eyes) {
   const lid = (s) => (eyes ? num(eyes.lid?.[s]) : Math.max(num(pose['lid' + s]), pose['blink' + s] ? 1 : 0));
   return {
     gx: clamp(eyes ? eyes.x : pose.gazeX), gy: -clamp(eyes ? eyes.y : pose.gazeY) || 0,   // || 0: no -0
-    browL: clamp(pose.browL), browR: clamp(pose.browR), smile: clamp(pose.smile),
+    browL: clamp(pose.browL), browR: clamp(pose.browR), tiltL: clamp(pose.browTiltL), tiltR: clamp(pose.browTiltR), smile: clamp(pose.smile),
     lidL: lid('L'), lidR: lid('R'),
     level: pose.mouthLevel || 0, open: Math.max(num(pose.talk), pose.mouthLevel === 2 ? 0.75 : 0),
   };
@@ -228,10 +228,29 @@ function drawEye(ctx, rig, s, input) {
     }
     ctx.drawImage(L.canvas, ...r, ...r);
   }
-  if (brow.show) {
-    const b = input['brow' + s];
-    const y = eye.y + brow.dy - b * (b > 0 ? brow.raise : brow.lower) + lid * rig.browBlink;
-    put(ctx, brow.sprite, eye.x + brow.dx, y, brow.w, brow.h, brow.flip);
+  if (brow.show) drawBrow(ctx, rig, s, eye, brow, input, lid);
+}
+
+/**
+ * An eyebrow: raised or lowered whole (input.brow*), then tilted about its middle (input.tilt*): + lifts
+ * the end nearest the nose (worried, surprised), - drops it (angry). The tilt shears the brow column by
+ * column, the way pixel-art brows are drawn at an angle, instead of rotating (and blurring) the sprite.
+ */
+function drawBrow(ctx, rig, s, eye, brow, input, lid) {
+  const b = input['brow' + s] || 0, tilt = (input['tilt' + s] || 0) * (brow.tilt ?? 0.8);
+  const y = eye.y + brow.dy - b * (b > 0 ? brow.raise : brow.lower) + lid * rig.browBlink;
+  const x = eye.x + brow.dx;
+  if (Math.abs(tilt) * RES < 0.5) return put(ctx, brow.sprite, x, y, brow.w, brow.h, brow.flip);
+  const r = box(x, y, brow.w, brow.h), pad = Math.ceil(Math.abs(tilt) * RES / 2) + 1;
+  const area = [r[0], r[1] - pad, r[2], r[3] + 2 * pad];
+  const L = layer(2, rig.smooth, area);
+  put(L, brow.sprite, x, y, brow.w, brow.h, brow.flip);
+  // The inner end is the one nearer the middle of the face: the right side of side R's brow, the left of side L's.
+  const inner = s === 'R' ? 1 : -1;
+  for (let i = 0; i < r[2]; i++) {
+    const xn = ((i + 0.5) / r[2]) * 2 - 1;   // -1 .. 1 across the brow, left to right
+    const off = Math.round(-tilt * RES * (xn * inner) / 2);
+    ctx.drawImage(L.canvas, r[0] + i, area[1], 1, area[3], r[0] + i, area[1] + off, 1, area[3]);
   }
 }
 

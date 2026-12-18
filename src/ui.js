@@ -52,6 +52,11 @@ export function buildGui(app) {
   // Turned on the first time, the designed face is made from your skin (face-fit.js).
   app.rigCtrls = [fFace.add(s.face.rig, 'useEyes').name('Use designed eyes').onChange(() => app.designedFaceToggled()),
     fFace.add(s.face.rig, 'useMouth').name('Use designed mouth').onChange(() => app.designedFaceToggled())];
+  fFace.add({ fit: () => {
+    if (!s.face.rig.autoFit && !confirm('Replace your designed face with one made from your skin?')) return;
+    if (app.fitDesignedFace(true)) app.toast('Designed face fitted to your skin');
+  } }, 'fit').name('🧩 Fit designed face to my skin');
+  fFace.add(s.face, 'browAmount', 0, 2, 0.05).name('Eyebrow expressiveness').onChange(save);
   fFace.add({ open: () => app.editor.toggle(true) }, 'open').name('✏️ Open face editor (paints the skin)');
 
   // ---- Nametag

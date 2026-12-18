@@ -88,6 +88,32 @@ export function buildHome(app) {
         <input id="home-mic-sens" type="range" min="0" max="1" step="0.01">
       </div>
     </section>
+
+    <section class="home-step" data-step="face">
+      <div class="home-step-head"><h2>Rosto</h2><span class="home-state" id="home-face-state"></span></div>
+      <div class="home-field">
+        <label for="home-eyes">Olhos</label>
+        <select id="home-eyes">
+          <option value="floating">Íris flutuantes</option>
+          <option value="designed">Olhos desenhados</option>
+          <option value="skin">Pixels da skin</option>
+        </select>
+      </div>
+      <div class="home-inline home-wrap">
+        <button type="button" id="home-mouth" aria-pressed="false">Boca desenhada: desligada</button>
+        <label class="home-check"><input type="checkbox" id="home-mouth-moves"> A boca mexe quando eu falo</label>
+      </div>
+      <div class="home-field">
+        <label for="home-brows">Sobrancelhas <span class="home-hint">só nos olhos desenhados</span></label>
+        <input id="home-brows" type="range" min="0" max="2" step="0.05" aria-describedby="home-brows-note">
+        <p class="home-note" id="home-brows-note">0 deixa paradas. Acima de 1 elas sobem, descem e se inclinam mais.</p>
+      </div>
+      <div class="home-inline home-wrap">
+        <button type="button" id="home-fit">Ajustar à minha skin</button>
+        <button type="button" id="home-designer">Editar rosto desenhado</button>
+        <button type="button" id="home-painter">Pintar rostos</button>
+      </div>
+    </section>
 ${ITEMS_HTML}
 
     <section class="home-step" data-step="poses">
@@ -111,6 +137,7 @@ ${ITEMS_HTML}
         <li>Deixe desmarcado <b>Desligar a fonte quando não estiver visível</b>.</li>
       </ol>
       <p class="home-note">Esta janela precisa ficar aberta durante a live, mesmo minimizada.</p>
+      <button type="button" class="home-link" id="home-output">Abrir janela de saída (fundo verde, para Discord ou Zoom)</button>
     </section>
     </div>
 
@@ -179,6 +206,28 @@ ${ITEMS_HTML}
     s.audio.loudDb = s.audio.quietDb + LOUD_GAP_DB;
   });
 
+  // ---- Face: which eyes, the designed mouth, how much the eyebrows move, and the face tools.
+  const eyesSelect = $('home-eyes');
+  const eyesMode = () => (s.face.rig.useEyes ? 'designed' : s.model.floatingEyes ? 'floating' : 'skin');
+  eyesSelect.addEventListener('change', () => {
+    const v = eyesSelect.value, floating = v !== 'skin';
+    s.face.rig.useEyes = v === 'designed';
+    if (s.model.floatingEyes !== floating) { s.model.floatingEyes = floating; app.rebuildModel(); }
+    app.designedFaceToggled(); app.refreshGui?.(); refresh();
+  });
+  $('home-mouth').addEventListener('click', () => {
+    s.face.rig.useMouth = !s.face.rig.useMouth;
+    app.designedFaceToggled(); app.refreshGui?.(); refresh();
+  });
+  $('home-mouth-moves').addEventListener('change', (e) => { s.audio.mouthOff = !e.target.checked; app.save(); app.refreshGui?.(); refresh(); });
+  bindRange($('home-brows'), () => s.face.browAmount ?? 1, (v) => { s.face.browAmount = v; });
+  $('home-fit').addEventListener('click', () => {
+    if (!s.face.rig.autoFit && !confirm('Trocar o rosto desenhado por um feito a partir da sua skin? O que você editou à mão será perdido.')) return;
+    if (app.fitDesignedFace(true)) app.toast('Rosto desenhado ajustado à skin');
+  });
+  $('home-designer').addEventListener('click', () => app.studio.toggle(true));
+  $('home-painter').addEventListener('click', () => app.editor.toggle(true));
+
   // ---- Streamlabs
   $('home-url').value = app.overlayUrl;
   $('home-url').addEventListener('focus', (e) => e.target.select());
@@ -188,6 +237,8 @@ ${ITEMS_HTML}
     b.textContent = 'Copiado';
     setTimeout(() => { b.textContent = 'Copiar link'; }, 1600);
   });
+
+  $('home-output').addEventListener('click', () => window.open('/overlay?green', 'output', 'width=1280,height=720'));
 
   // ---- Footer
   const tier = $('home-tier');
@@ -300,6 +351,15 @@ ${ITEMS_HTML}
     const micOn = app.mic.running;
     setState('home-mic-state', micOn ? 'ok' : 'off', micOn ? 'Ligado' : 'Opcional');
     $('home-mic-toggle').textContent = micOn ? 'Desligar microfone' : 'Ligar microfone';
+
+    const rig = s.face.rig;
+    if (document.activeElement !== eyesSelect) eyesSelect.value = eyesMode();
+    const mouthBtn = $('home-mouth'), mouthText = `Boca desenhada: ${rig.useMouth ? 'ligada' : 'desligada'}`;
+    if (mouthBtn.textContent !== mouthText) { mouthBtn.textContent = mouthText; mouthBtn.setAttribute('aria-pressed', String(!!rig.useMouth)); }
+    $('home-mouth-moves').checked = !s.audio.mouthOff;
+    $('home-brows').disabled = !rig.useEyes;
+    const faceText = { designed: 'Olhos desenhados', floating: 'Íris flutuantes', skin: 'Pixels da skin' }[eyesMode()];
+    setState('home-face-state', rig.useEyes || rig.useMouth ? 'ok' : 'off', faceText);
 
     const linked = app.link?.connected;
     setState('home-obs-state', !linked ? 'err' : app.overlays ? 'ok' : 'off',

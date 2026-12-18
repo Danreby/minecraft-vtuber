@@ -81,6 +81,7 @@
 }
 .home-foot { flex-wrap: wrap; }
 .home-foot .home-field { flex: 1; }
+.home-wrap { flex-wrap: wrap; }
 .home-check { flex-basis: 100%; display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text-2); cursor: pointer; }
 .home-check input { margin: 0; accent-color: var(--teal); width: 14px; height: 14px; }
 .home-check:hover { color: var(--text); }

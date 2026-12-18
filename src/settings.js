@@ -48,6 +48,7 @@ export const DEFAULTS = () => ({
     // The designed face (Face designer, facerig.js): its own eyes, pupils, eyebrows and mouth. Off until
     // turned on; then it is first fitted to the skin (face-fit.js). patches.designed is the face under it.
     rig: RIG_DEFAULTS(),
+    browAmount: 1,           // how far the designed eyebrows move with yours: 0 still, 1 normal, 2 a lot
   },
   audio: {
     source: 'either',        // mic | face | either | both
