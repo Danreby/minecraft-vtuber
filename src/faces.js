@@ -77,8 +77,8 @@ function applyPatch(data, orig, s, patch, showOuter, layer, only, side = 'front'
 /**
  * Skin pixels for one expression state.
  * state: { eyeR: bool (character's right eye = left half of grid), eyeL: bool, mouth: 0|1|2,
- *   whites: patch with the white of the eyes (floating irises), gaze: -1|0|1,
- *   designedEyes, designedMouth: bool (under the designed eyes / mouth, facerig.js: the Default face replaces
+ *   gaze: -1|0|1,
+ *   designedEyes, designedMouth: bool (under the animated eyes / designed mouth, facerig.js: the Default face replaces
  *   the Normal one there), split: the first row (0-7) of the mouth's part when only one of them is designed }
  */
 export function composeState(skin, settings, state) {
@@ -101,7 +101,6 @@ export function composeState(skin, settings, state) {
   }
   sides('neutral');
   // Floating irises: the white of the eye goes under them. Pixel gaze otherwise; a blink on top closes the eye.
-  if (state.whites) applyPatch(out, src, s, state.whites, showOuter, layer('neutral'));
   if (state.gaze < 0) applyPatch(out, src, s, P.lookLeft, showOuter, layer('lookLeft'));
   else if (state.gaze > 0) applyPatch(out, src, s, P.lookRight, showOuter, layer('lookRight'));
   if (state.eyeR) applyPatch(out, src, s, P.blink, showOuter, layer('blink'), (c) => c < 4);
@@ -243,22 +242,6 @@ function eyeShapes(g, eyeCells) {
   return out;
 }
 
-/**
- * The eyes for floating irises: each eye's shape and iris colours, and a patch that paints the white
- * of the eye where the irises are drawn on the skin (the moving irises go on top of it).
- */
-export function eyeLayout(skin, showOuter) {
-  const g = faceGrid(skin, showOuter);
-  const found = findEyes(g);
-  const shapes = eyeShapes(g, found.eyeCells);
-  // Eyelids: like the pack, coloured with the pixels right above each eye (a shaded skin tone at the top edge).
-  const lidFallback = rgbToHex(...found.skinTone.map((v) => v * 0.82));
-  for (const e of shapes) e.lid = e.cols.map((c) => (e.rows[0] > 0 ? rgbToHex(...g[e.rows[0] - 1][c]) : lidFallback));
-  const whites = emptyPatch();
-  for (const e of shapes) for (const r of e.rows) for (const c of e.iris) whites[r * 8 + c] = rgbToHex(...e.nearestWhite(r, c));
-  return { eyes: shapes.map(({ side, rows, cols, iris, colors, slide, lid }) => ({ side, rows, cols, iris, colors, slide, lid })), whites };
-}
-
 /** The mouth: its row and the columns drawn on it (found: was anything drawn there?). */
 function findMouth(g, eyeBottom, isSkin) {
   // Mouth row: features in the middle columns below the eyes; prefer row 6.
@@ -273,7 +256,7 @@ function findMouth(g, eyeBottom, isSkin) {
 }
 
 /**
- * What the designed face (facerig.js) needs to sit on this skin, read like the floating eyes read it:
+ * What the animated eyes and designed mouth (facerig.js) need to sit on this skin:
  * the skin tone, each eye (its cells, iris, white and eyelid colours), the eyebrow pixels right above
  * each eye, and the mouth. Rows count from the top of the face, columns from the viewer's left.
  */

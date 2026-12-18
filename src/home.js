@@ -94,9 +94,8 @@ export function buildHome(app) {
       <div class="home-field">
         <label for="home-eyes">Olhos</label>
         <select id="home-eyes">
-          <option value="floating">Íris flutuantes</option>
-          <option value="designed">Olhos desenhados</option>
-          <option value="skin">Pixels da skin</option>
+          <option value="animated">Animados (íris, pálpebras e sobrancelhas)</option>
+          <option value="skin">Pixels da skin (pulam um pixel ao olhar)</option>
         </select>
       </div>
       <div class="home-inline home-wrap">
@@ -104,13 +103,13 @@ export function buildHome(app) {
         <label class="home-check"><input type="checkbox" id="home-mouth-moves"> A boca mexe quando eu falo</label>
       </div>
       <div class="home-field">
-        <label for="home-brows">Sobrancelhas <span class="home-hint">só nos olhos desenhados</span></label>
+        <label for="home-brows">Sobrancelhas <span class="home-hint">só nos olhos animados</span></label>
         <input id="home-brows" type="range" min="0" max="2" step="0.05" aria-describedby="home-brows-note">
         <p class="home-note" id="home-brows-note">0 deixa paradas. Acima de 1 elas sobem, descem e se inclinam mais.</p>
       </div>
       <div class="home-inline home-wrap">
         <button type="button" id="home-fit">Ajustar à minha skin</button>
-        <button type="button" id="home-designer">Editar rosto desenhado</button>
+        <button type="button" id="home-designer">Editar olhos e boca</button>
         <button type="button" id="home-painter">Pintar rostos</button>
       </div>
     </section>
@@ -208,11 +207,9 @@ ${ITEMS_HTML}
 
   // ---- Face: which eyes, the designed mouth, how much the eyebrows move, and the face tools.
   const eyesSelect = $('home-eyes');
-  const eyesMode = () => (s.face.rig.useEyes ? 'designed' : s.model.floatingEyes ? 'floating' : 'skin');
+  const eyesMode = () => (s.face.rig.useEyes ? 'animated' : 'skin');
   eyesSelect.addEventListener('change', () => {
-    const v = eyesSelect.value, floating = v !== 'skin';
-    s.face.rig.useEyes = v === 'designed';
-    if (s.model.floatingEyes !== floating) { s.model.floatingEyes = floating; app.rebuildModel(); }
+    s.face.rig.useEyes = eyesSelect.value === 'animated';
     app.designedFaceToggled(); app.refreshGui?.(); refresh();
   });
   $('home-mouth').addEventListener('click', () => {
@@ -222,8 +219,8 @@ ${ITEMS_HTML}
   $('home-mouth-moves').addEventListener('change', (e) => { s.audio.mouthOff = !e.target.checked; app.save(); app.refreshGui?.(); refresh(); });
   bindRange($('home-brows'), () => s.face.browAmount ?? 1, (v) => { s.face.browAmount = v; });
   $('home-fit').addEventListener('click', () => {
-    if (!s.face.rig.autoFit && !confirm('Trocar o rosto desenhado por um feito a partir da sua skin? O que você editou à mão será perdido.')) return;
-    if (app.fitDesignedFace(true)) app.toast('Rosto desenhado ajustado à skin');
+    if (!s.face.rig.autoFit && !confirm('Refazer os olhos e a boca a partir da sua skin? O que você editou à mão será perdido.')) return;
+    if (app.fitDesignedFace(true)) app.toast('Olhos e boca ajustados à skin');
   });
   $('home-designer').addEventListener('click', () => app.studio.toggle(true));
   $('home-painter').addEventListener('click', () => app.editor.toggle(true));
@@ -358,8 +355,9 @@ ${ITEMS_HTML}
     if (mouthBtn.textContent !== mouthText) { mouthBtn.textContent = mouthText; mouthBtn.setAttribute('aria-pressed', String(!!rig.useMouth)); }
     $('home-mouth-moves').checked = !s.audio.mouthOff;
     $('home-brows').disabled = !rig.useEyes;
-    const faceText = { designed: 'Olhos desenhados', floating: 'Íris flutuantes', skin: 'Pixels da skin' }[eyesMode()];
-    setState('home-face-state', rig.useEyes || rig.useMouth ? 'ok' : 'off', faceText);
+    // Animated eyes on a skin whose eyes could not be read show its pixel eyes: say so.
+    const faceText = !rig.useEyes ? 'Pixels da skin' : rig.unfitted ? 'Olhos não encontrados' : 'Olhos animados';
+    setState('home-face-state', !rig.useEyes ? 'off' : rig.unfitted ? 'warn' : 'ok', faceText);
 
     const linked = app.link?.connected;
     setState('home-obs-state', !linked ? 'err' : app.overlays ? 'ok' : 'off',

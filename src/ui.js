@@ -33,7 +33,6 @@ export function buildGui(app) {
   const fModel = gui.addFolder('Model');
   fModel.add(s.model, 'voxelSize', 0.3, 1, 0.01).name('Voxel size').onFinishChange(rebuild).onChange(() => app.rebuildModel());
   fModel.add(s.model, 'showOuter').name('Outer layer (hat/jacket)').onChange(rebuild);
-  fModel.add(s.model, 'floatingEyes').name('Floating eyes (irises + eyelids)').onChange(rebuild);
   fModel.add(s.model, 'transparent').name('Transparent pixels').onChange(rebuild);
   fModel.add(s.model, 'outerStyle', { '3D voxels': 'voxel', 'Flat (vanilla)': 'flat' }).name('Outer layer style').onChange(rebuild);
   fModel.add(s.model, 'outerThickness', 0.25, 2, 0.05).name('Outer layer depth').onChange(() => app.rebuildModel()).onFinishChange(rebuild);
@@ -48,9 +47,9 @@ export function buildGui(app) {
 
   // ---- Faces
   const fFace = gui.addFolder('Expressions (faces)');
-  fFace.add({ open: () => app.studio.toggle(true) }, 'open').name('🎨 Open face designer');
+  fFace.add({ open: () => app.studio.toggle(true) }, 'open').name('🎨 Edit animated eyes and mouth');
   // Turned on the first time, the designed face is made from your skin (face-fit.js).
-  app.rigCtrls = [fFace.add(s.face.rig, 'useEyes').name('Use designed eyes').onChange(() => app.designedFaceToggled()),
+  app.rigCtrls = [fFace.add(s.face.rig, 'useEyes').name('Animated eyes (irises, eyelids, eyebrows)').onChange(() => app.designedFaceToggled()),
     fFace.add(s.face.rig, 'useMouth').name('Use designed mouth').onChange(() => app.designedFaceToggled())];
   fFace.add({ fit: () => {
     if (!s.face.rig.autoFit && !confirm('Replace your designed face with one made from your skin?')) return;

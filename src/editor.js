@@ -176,13 +176,13 @@ export class FaceEditor {
     this.el.querySelector('.fe-whole').checked = this.wholeHead;
     this.el.querySelector('.fe-sides').hidden = !this.wholeHead;
     this.el.querySelectorAll('[data-side]').forEach((b) => b.classList.toggle('on', b.dataset.side === this.side));
-    // With the designed eyes or mouth on, some of these faces aren't used: say which.
-    const rig = this.app.settings.face.rig, eyes = !!rig?.useEyes, mouth = !!rig?.useMouth;
+    // With the animated eyes or the designed mouth on, some of these faces aren't used: say which.
+    const rig = this.app.settings.face.rig, eyes = !!rig?.useEyes && !rig.unfitted, mouth = !!rig?.useMouth;
     const eyeFace = ['blink', 'lookLeft', 'lookRight'].includes(state.id), mouthFace = ['mouthQuiet', 'mouthLoud'].includes(state.id);
     const off = eyeFace ? eyes && 'eyes' : mouthFace ? mouth && 'mouth' : state.id === 'neutral' && eyes && mouth && 'eyes and mouth';
     this.el.querySelector('.fe-help').textContent = state.help + (off
-      ? ` The designed ${off} ${off === 'mouth' ? 'is' : 'are'} on, so this face isn't used (Expressions → Use designed ${off === 'mouth' ? 'mouth' : 'eyes'}).`
-      : state.id === 'neutral' && (eyes || mouth) ? ` The designed ${eyes ? 'eyes are' : 'mouth is'} on, so only this face's ${eyes ? 'mouth' : 'eye'} rows are used.` : '');
+      ? ` The ${off === 'mouth' ? 'designed mouth is' : off === 'eyes' ? 'animated eyes are' : 'animated eyes and designed mouth are'} on, so this face isn't used (Expressions → ${off === 'mouth' ? 'Use designed mouth' : 'Animated eyes'}).`
+      : state.id === 'neutral' && (eyes || mouth) ? ` The ${eyes ? 'animated eyes are' : 'designed mouth is'} on, so only this face's ${eyes ? 'mouth' : 'eye'} rows are used.` : '');
     const copy = this.el.querySelector('.fe-copy');
     copy.innerHTML = '<option value="">Copy from…</option>' + FACE_STATES.filter((s) => s.id !== this.tab).map((s) => `<option value="${s.id}">${s.label}</option>`).join('');
     this.el.querySelector('.fe-layer').value = this.layer;
