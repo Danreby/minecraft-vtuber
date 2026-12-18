@@ -94,6 +94,8 @@ class App {
     if (facesOutdated(this.settings.face)) this.regenerateFaces(true);
     if (!OVERLAY) { this.editor = new FaceEditor(this); this.studio = new FaceStudio(this); this.capePicker = new CapePicker(this); }
     this.rebuildModel();
+    // The animated eyes are fitted to the skin the app starts with (a no-op once fitted, or made by hand).
+    this.fitDesignedFace();
     await this.applyItems();
     this.applyLighting();
     this.applyScene();
@@ -496,7 +498,10 @@ class App {
     if (!force && !rig.autoFit && !isDefaultRig(rig)) return false;
     const fit = fitRig(faceFeatures(this.skin, this.settings.model.showOuter), rig);
     if (!fit) {
-      if (force) this.toast('Não encontrei os olhos desta skin. Monte o rosto à mão no Face designer.', true);
+      // Eyes this skin doesn't let us read: an automatic face would be someone else's eyes, so the skin's
+      // own pixel eyes stay (model.js reads rig.unfitted). A face made by hand is kept and still drawn.
+      if (rig.autoFit !== false || isDefaultRig(rig)) { rig.unfitted = true; this.avatar.invalidateFaces(); this.save(); }
+      if (force) this.toast('Não encontrei os olhos desta skin. Monte o rosto à mão no editor do rosto.', true);
       return false;
     }
     for (const k of Object.keys(rig)) delete rig[k];

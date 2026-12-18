@@ -58,7 +58,7 @@ export function mirrorSide(R) {
 const mouthShape = (rows) => sprite(rows, { '#': LIP, '+': LIP_IN });
 
 export const RIG_DEFAULTS = () => ({
-  useEyes: false,          // the designed eyes replace the simple ones; new installs turn both on (main.js newInstallDefaults)
+  useEyes: false,          // animated eyes on the face layer (settings.js turns them on: they are the app's eyes)
   useMouth: false,         // the designed mouth replaces the simple one
   smooth: false,           // soften painted pixels instead of keeping them as hard blocks
   cover: false,            // hide the skin's own face under one colour
@@ -94,7 +94,7 @@ export const RIG_DEFAULTS = () => ({
 });
 
 /** Is this still the default design (made for the default skin), on or off? */
-export const isDefaultRig = (rig) => JSON.stringify({ ...rig, useEyes: false, useMouth: false }) === JSON.stringify(RIG_DEFAULTS());
+export const isDefaultRig = (rig) => { const { unfitted, ...r } = rig; return JSON.stringify({ ...r, useEyes: false, useMouth: false }) === JSON.stringify(RIG_DEFAULTS()); };
 
 /** The first skin row (0-7) that belongs to the mouth: the rows nearer the mouth than the eyes. Splits the face when only one is designed. */
 export const mouthRow = (rig) => Math.ceil(((sideOf(rig, 'R').eye.y + sideOf(rig, 'L').eye.y) / 2 + rig.mouth.y) / 2 - 0.5);
@@ -310,7 +310,9 @@ export class FaceRig {
     this.canvas = document.createElement('canvas');
     this.canvas.width = this.canvas.height = 8 * RES;
     this.ctx = this.canvas.getContext('2d');
-    this.texture = new THREE.CanvasTexture(this.canvas);   // filtered and mipmapped: smooth at any distance
+    this.texture = new THREE.CanvasTexture(this.canvas);   // mipmapped: no shimmer from afar
+    // Up close, hard texel edges like the skin's own pixels (rig.smooth softens them instead).
+    this.texture.magFilter = THREE.NearestFilter;
     this.texture.colorSpace = THREE.SRGBColorSpace;
     this.key = '';
     // Pulled towards the camera in the depth test so it never flickers against the face.
@@ -323,8 +325,11 @@ export class FaceRig {
     this.mesh.visible = false;
   }
 
-  update(rig, input, tone, model, noMouth = false) {
-    const parts = { eyes: !!rig?.useEyes, mouth: !!rig?.useMouth && !noMouth };
+  /** eyes: draw the eyes (default: rig.useEyes; the model passes false when this skin's eyes could not be read). */
+  update(rig, input, tone, model, noMouth = false, eyes = !!rig?.useEyes) {
+    const parts = { eyes: !!eyes, mouth: !!rig?.useMouth && !noMouth };
+    const mag = rig?.smooth ? THREE.LinearFilter : THREE.NearestFilter;
+    if (this.texture.magFilter !== mag) { this.texture.magFilter = mag; this.texture.needsUpdate = true; this.key = ''; }
     this.mesh.visible = parts.eyes || parts.mouth;
     if (!this.mesh.visible) return;
     this.mesh.material = model.shading === 'unlit' ? this.unlit : this.lit;

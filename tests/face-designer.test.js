@@ -108,7 +108,7 @@ test('settings from older versions: one switch, one mirror, one look range', asy
   assert.deepStrictEqual([s.face.rig.sides.R.pupil.rangeLeft, s.face.rig.sides.R.pupil.rangeRight], [0.9, 0.9]);
   assert.ok(!('enabled' in s.face.rig) && !('mirror' in s.face.rig) && !('rangeX' in s.face.rig.sides.R.pupil));
   const d = DEFAULTS().face.rig;
-  assert.deepStrictEqual([d.useEyes, d.useMouth], [false, false], 'off until you turn it on');
+  assert.deepStrictEqual([d.useEyes, d.useMouth], [true, false], 'animated eyes on, designed mouth off until you turn it on');
 });
 
 test('under designed eyes the Default face replaces the Normal one, only on the eye rows when the mouth is simple', async () => {
@@ -178,4 +178,20 @@ test('eyebrow expressiveness 0 holds the brows still; 2 moves them further', asy
   assert.ok(Math.abs(run(0).browL) < 1e-6 && Math.abs(run(0).browTiltL) < 1e-6);
   const one = run(1), two = run(2);
   assert.ok(two.browL > one.browL * 1.8 && two.browTiltL < one.browTiltL * 1.8, JSON.stringify({ one: one.browTiltL, two: two.browTiltL }));
+});
+
+test('floating and designed eyes became one: old settings keep the eyes they had', async () => {
+  const { mergeImported, DEFAULTS } = await import('../src/settings.js');
+  assert.strictEqual(DEFAULTS().face.rig.useEyes, true, 'animated eyes are the default');
+  // Floating irises on (the old default), designed eyes off: animated eyes.
+  assert.strictEqual(mergeImported({ model: { floatingEyes: true }, face: { rig: { useEyes: false } } }).face.rig.useEyes, true);
+  assert.strictEqual(mergeImported({ model: {} }).face.rig.useEyes, true);
+  // Floating eyes turned off and no designed eyes: the skin's pixel eyes stay.
+  assert.strictEqual(mergeImported({ model: { floatingEyes: false }, face: { rig: { useEyes: false } } }).face.rig.useEyes, false);
+  // Designed eyes on: animated eyes.
+  assert.strictEqual(mergeImported({ model: { floatingEyes: false }, face: { rig: { useEyes: true } } }).face.rig.useEyes, true);
+  // Once migrated, turning the eyes off sticks.
+  const s = mergeImported({ face: { eyesVersion: 2, rig: { useEyes: false } } });
+  assert.strictEqual(s.face.rig.useEyes, false);
+  assert.ok(!('floatingEyes' in s.model));
 });

@@ -29,19 +29,19 @@ const pupil = () => page.evaluate(() => {
 });
 const sliders = (v) => page.evaluate((v) => { app.studio.test = true; Object.assign(app.studio.sliders, v); }, v);
 
-test('turning the designed eyes on fits them to the skin and hides the floating irises', async () => {
+test('the animated eyes are on from the start, fitted to the skin, on a crisp layer', async () => {
   const r = await page.evaluate(async () => {
-    app.rigCtrls[0].setValue(true);
-    await new Promise((ok) => setTimeout(ok, 400));
     const rig = app.settings.face.rig;
     return {
-      fitted: rig.autoFit, eyeY: rig.sides.R.eye.y, layer: app.avatar.faceRig.mesh.visible,
-      irises: app.avatar.irises.map((i) => i.mesh.visible), patch: !!app.settings.face.patches.designed?.some(Boolean),
+      on: app.rigCtrls[0].getValue(), fitted: rig.autoFit, eyeY: rig.sides.R.eye.y, layer: app.avatar.faceRig.mesh.visible,
+      nearest: app.avatar.faceRig.texture.magFilter === 1003,   // THREE.NearestFilter: hard pixel edges up close
+      patch: !!app.settings.face.patches.designed?.some(Boolean),
     };
   });
+  assert.strictEqual(r.on, true);
   assert.strictEqual(r.fitted, true);
   assert.strictEqual(r.layer, true);
-  assert.ok(r.irises.every((v) => !v), `floating irises hidden: ${r.irises}`);
+  assert.strictEqual(r.nearest, true);
   assert.ok(r.patch, 'the skin\'s own eyes are covered under the designed ones');
   assert.ok(r.eyeY > 2 && r.eyeY < 6, `eye on the face: ${r.eyeY}`);
 });
@@ -96,7 +96,7 @@ test('the OBS overlay draws the designed face too, and the output window is gree
 test('the settings search shows only matching settings; text size zooms the panel', async () => {
   const r = await page.evaluate(async () => {
     const box = document.querySelector('.lil-gui input.gui-search');
-    box.value = 'designed eyes'; box.dispatchEvent(new Event('input'));
+    box.value = 'irises, eyelids'; box.dispatchEvent(new Event('input'));
     // Shown: the setting and every section around it (the panel itself may be tucked away behind the home screen).
     const visible = (c) => { for (let g = c; g && g !== app.gui; g = g.parent) if (g._hidden) return false; return true; };
     const shown = app.gui.controllersRecursive().filter(visible).map((c) => c._name);
@@ -106,7 +106,7 @@ test('the settings search shows only matching settings; text size zooms the pane
     ctrl.setValue(1.5);
     return { shown, all, zoom: getComputedStyle(document.querySelector('.lil-gui.lil-root')).zoom };
   });
-  assert.deepStrictEqual(r.shown, ['Use designed eyes']);
+  assert.deepStrictEqual(r.shown, ['Animated eyes (irises, eyelids, eyebrows)']);
   assert.ok(r.all > 50, `everything back: ${r.all}`);
   assert.strictEqual(r.zoom, '1.5');
 });
@@ -116,10 +116,10 @@ test('Início → Rosto: eyes mode, the designed mouth button, mouth moves, eyeb
     const $ = (id) => document.getElementById(id), wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
     const s = app.settings, out = {};
     const eyes = $('home-eyes');
-    eyes.value = 'floating'; eyes.dispatchEvent(new Event('change')); await wait(300);
-    out.floating = { designed: s.face.rig.useEyes, floating: s.model.floatingEyes, brows: $('home-brows').disabled };
-    eyes.value = 'designed'; eyes.dispatchEvent(new Event('change')); await wait(300);
-    out.designed = { designed: s.face.rig.useEyes, layer: app.avatar.faceRig.mesh.visible, brows: $('home-brows').disabled };
+    eyes.value = 'skin'; eyes.dispatchEvent(new Event('change')); await wait(300);
+    out.skin = { animated: s.face.rig.useEyes, layer: app.avatar.faceRig.mesh.visible, brows: $('home-brows').disabled };
+    eyes.value = 'animated'; eyes.dispatchEvent(new Event('change')); await wait(300);
+    out.animated = { animated: s.face.rig.useEyes, layer: app.avatar.faceRig.mesh.visible, brows: $('home-brows').disabled };
     const mouth = $('home-mouth');
     const before = s.face.rig.useMouth;
     mouth.click(); await wait(600);
@@ -137,8 +137,8 @@ test('Início → Rosto: eyes mode, the designed mouth button, mouth moves, eyeb
     out.adv = app.gui.controllersRecursive().some((c) => c._name.includes('Fit designed face')) && app.gui.controllersRecursive().some((c) => c.property === 'browAmount');
     return out;
   });
-  assert.deepStrictEqual(r.floating, { designed: false, floating: true, brows: true });
-  assert.deepStrictEqual(r.designed, { designed: true, layer: true, brows: false });
+  assert.deepStrictEqual(r.skin, { animated: false, layer: false, brows: true });
+  assert.deepStrictEqual(r.animated, { animated: true, layer: true, brows: false });
   assert.deepStrictEqual(r.mouthOn, { use: true, pressed: 'true', text: 'Boca desenhada: ligada' });
   assert.deepStrictEqual(r.mouthOff, { use: false, text: 'Boca desenhada: desligada', before: false });
   assert.strictEqual(r.mouthOff2, true);
