@@ -9,7 +9,7 @@ const PARTS = {
   eye: { label: 'Eye', help: "The white of the eye. Turn it off for pupils only: the eye's shape still limits how far they go." },
   pupil: { label: 'Pupil', help: 'Follows where you look like the floating irises: it glides, glances around now and then and leads your head turns. The look ranges say how far it goes each way.' },
   closed: { label: 'Closed eye', help: 'Shown when the eye is shut, centred on the eye. Leave it empty to show nothing.' },
-  brow: { label: 'Eyebrow', help: 'Rises and lowers with your eyebrows. It moves with the eye.' },
+  brow: { label: 'Eyebrow', help: 'Rises, lowers and tilts with your eyebrows: inner end down when you frown, up when you worry. It moves with the eye.' },
   mouth: { label: 'Mouth', help: 'Opens while you talk (between the smallest and largest size) and smiles or frowns with you, talking or not. Painted: the open shapes stretch; leave Open smile or Open frown empty to use Open.' },
   face: { label: 'Whole face', help: 'Settings for the whole designed face.' },
 };
@@ -24,7 +24,7 @@ const PREVIEW = 384, GRID = 320, MAX_PX = 128, STEP = 0.05;
 const MAX_PIXELS = 12000;
 const rigPixels = (rig) => [...Object.values(rig.sides).flatMap((s) => Object.values(s)), ...Object.values(rig.mouth.shapes).map((sprite) => ({ sprite }))]
   .reduce((n, p) => n + p.sprite.w * p.sprite.h, 0);
-const TESTS = [['gx', 'Look left / right', -1], ['gy', 'Look down / up', -1], ['brow', 'Eyebrows', -1], ['lid', 'Eyes closed', 0], ['smile', 'Frown / smile', -1], ['open', 'Mouth open', 0]];
+const TESTS = [['gx', 'Look left / right', -1], ['gy', 'Look down / up', -1], ['brow', 'Eyebrows', -1], ['tilt', 'Angry / worried brows', -1], ['lid', 'Eyes closed', 0], ['smile', 'Frown / smile', -1], ['open', 'Mouth open', 0]];
 
 export class FaceStudio {
   constructor(app) {
@@ -37,7 +37,7 @@ export class FaceStudio {
     this.color = '#2b2b33';
     this.recent = [];
     this.test = false;
-    this.sliders = { gx: 0, gy: 0, brow: 0, lid: 0, smile: 0, open: 0 };
+    this.sliders = { gx: 0, gy: 0, brow: 0, tilt: 0, lid: 0, smile: 0, open: 0 };
     this.el = document.createElement('div');
     this.el.id = 'studio';
     this.el.innerHTML = `
@@ -265,7 +265,8 @@ export class FaceStudio {
         [S.pupil, 'rangeY', 'Look range up / down', 'range', 0, 4, step]];
       case 'closed': return [sep('closed', 'Edit closed eyes separately'), ...size(S.closed), blink, browBlink];
       case 'brow': return [sep('brow', 'Edit eyebrows separately'), [S.brow, 'show', 'Show the eyebrow', 'check'], ...place(S.brow, 'dx', 'dy', -4, 4),
-        [S.brow, 'raise', 'Raises by', 'range', 0, 3, step], [S.brow, 'lower', 'Lowers by', 'range', 0, 3, step], browBlink];
+        [S.brow, 'raise', 'Raises by', 'range', 0, 3, step], [S.brow, 'lower', 'Lowers by', 'range', 0, 3, step],
+        [S.brow, 'tilt', 'Tilts by (angry / worried)', 'range', 0, 3, step], browBlink];
       case 'mouth': return [[m, 'style', 'Mouth', 'select', { shape: 'Built from settings (smooth)', paint: 'Painted shapes' }],
         [m, 'x', 'Left / right', 'range', 0, 8, step], [m, 'y', 'Up / down', 'range', 0, 8, step], [m, 'w', 'Width', 'range', step, 8, step],
         ...(m.style === 'paint' ? [[m, 'h', 'Height (closed, smile, frown)', 'range', step, 8, step]] : []),
@@ -365,7 +366,7 @@ export class FaceStudio {
       const s = this.sliders;
       // The same fields tracking fills in: the eye motion then moves the pupils and lids as it does live.
       pose = { ...pose, eyesTracked: true, gazeX: s.gx, gazeY: -s.gy, lidL: s.lid, lidR: s.lid, blinkL: s.lid > 0.97, blinkR: s.lid > 0.97,
-        browL: s.brow, browR: s.brow, smile: s.smile, mouthLevel: s.open > 0 ? 1 : 0, talk: s.open };
+        browL: s.brow, browR: s.brow, browTiltL: s.tilt, browTiltR: s.tilt, smile: s.smile, mouthLevel: s.open > 0 ? 1 : 0, talk: s.open };
     }
     this.pose = pose;
     return pose;

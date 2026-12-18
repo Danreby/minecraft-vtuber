@@ -111,4 +111,58 @@ test('the settings search shows only matching settings; text size zooms the pane
   assert.strictEqual(r.zoom, '1.5');
 });
 
+test('Início → Rosto: eyes mode, the designed mouth button, mouth moves, eyebrows and Fit', async () => {
+  const r = await page.evaluate(async () => {
+    const $ = (id) => document.getElementById(id), wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+    const s = app.settings, out = {};
+    const eyes = $('home-eyes');
+    eyes.value = 'floating'; eyes.dispatchEvent(new Event('change')); await wait(300);
+    out.floating = { designed: s.face.rig.useEyes, floating: s.model.floatingEyes, brows: $('home-brows').disabled };
+    eyes.value = 'designed'; eyes.dispatchEvent(new Event('change')); await wait(300);
+    out.designed = { designed: s.face.rig.useEyes, layer: app.avatar.faceRig.mesh.visible, brows: $('home-brows').disabled };
+    const mouth = $('home-mouth');
+    const before = s.face.rig.useMouth;
+    mouth.click(); await wait(600);
+    out.mouthOn = { use: s.face.rig.useMouth, pressed: mouth.getAttribute('aria-pressed'), text: mouth.textContent };
+    mouth.click(); await wait(600);
+    out.mouthOff = { use: s.face.rig.useMouth, text: mouth.textContent, before };
+    const moves = $('home-mouth-moves'); moves.checked = false; moves.dispatchEvent(new Event('change'));
+    out.mouthOff2 = s.audio.mouthOff; moves.checked = true; moves.dispatchEvent(new Event('change'));
+    const brows = $('home-brows'); brows.value = '1.6'; brows.dispatchEvent(new Event('input'));
+    out.browAmount = s.face.browAmount;
+    s.face.rig.sides.R.eye.y = 1; s.face.rig.autoFit = true;
+    $('home-fit').click();
+    out.fitted = s.face.rig.sides.R.eye.y > 2;
+    $('home-designer').click(); out.studio = getComputedStyle($('studio')).display !== 'none'; app.studio.toggle(false);
+    out.adv = app.gui.controllersRecursive().some((c) => c._name.includes('Fit designed face')) && app.gui.controllersRecursive().some((c) => c.property === 'browAmount');
+    return out;
+  });
+  assert.deepStrictEqual(r.floating, { designed: false, floating: true, brows: true });
+  assert.deepStrictEqual(r.designed, { designed: true, layer: true, brows: false });
+  assert.deepStrictEqual(r.mouthOn, { use: true, pressed: 'true', text: 'Boca desenhada: ligada' });
+  assert.deepStrictEqual(r.mouthOff, { use: false, text: 'Boca desenhada: desligada', before: false });
+  assert.strictEqual(r.mouthOff2, true);
+  assert.strictEqual(r.browAmount, 1.6);
+  assert.ok(r.fitted && r.studio && r.adv, JSON.stringify(r));
+});
+
+test('a tilted eyebrow is drawn sheared: angry drops the inner end, worried lifts it', async () => {
+  // Rows (layer texels) where the right eye's brow is drawn, at its inner (nose) end and its outer end.
+  const ends = (tilt) => page.evaluate((tilt) => {
+    const rig = app.settings.face.rig, c = document.createElement('canvas');
+    c.width = c.height = app.avatar.faceRig.canvas.width;
+    const { drawFace, RES, box } = window.__facerig;
+    drawFace(c.getContext('2d'), rig, { gx: 0, gy: 0, browL: 0, browR: 0, tiltL: tilt, tiltR: tilt, smile: 0, lidL: 0, lidR: 0, level: 0, open: 0 }, '#000000', { eyes: true, mouth: false });
+    const S = rig.sides.R, b = box(S.eye.x + S.brow.dx, 0, S.brow.w, 1), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    const col = S.brow.sprite.px.find(Boolean), n = parseInt(col.slice(1), 16), want = [n >> 16, (n >> 8) & 255, n & 255];
+    const top = (x) => { for (let y = 0; y < c.height; y++) { const i = (y * c.width + x) * 4; if (d[i + 3] > 200 && Math.abs(d[i] - want[0]) + Math.abs(d[i + 1] - want[1]) + Math.abs(d[i + 2] - want[2]) < 30) return y; } return null; };
+    return { outer: top(b[0] + 1), inner: top(b[0] + b[2] - 2), RES };
+  }, tilt);
+  await page.evaluate(async () => { window.__facerig = await import('/src/facerig.js'); });
+  const flat = await ends(0), angry = await ends(-1), worried = await ends(1);
+  assert.strictEqual(flat.inner, flat.outer, JSON.stringify(flat));
+  assert.ok(angry.inner > angry.outer, `angry: inner end lower ${JSON.stringify(angry)}`);
+  assert.ok(worried.inner < worried.outer, `worried: inner end higher ${JSON.stringify(worried)}`);
+});
+
 test('no page errors', () => { assert.deepStrictEqual(errors.filter(real), []); });

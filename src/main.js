@@ -335,7 +335,7 @@ class App {
     });
     p.t += dt;
     if (r) {
-      for (const k of ['headYaw', 'headPitch', 'headRoll', 'lean', 'blinkL', 'blinkR', 'mouthLevel', 'gaze', 'gazeX', 'gazeY', 'lidL', 'lidR', 'eyesTracked', 'browL', 'browR', 'smile', 'talk']) p[k] = r[k] ?? 0;
+      for (const k of ['headYaw', 'headPitch', 'headRoll', 'lean', 'blinkL', 'blinkR', 'mouthLevel', 'gaze', 'gazeX', 'gazeY', 'lidL', 'lidR', 'eyesTracked', 'browL', 'browR', 'browTiltL', 'browTiltR', 'smile', 'talk']) p[k] = r[k] ?? 0;
       this.rig.setHand('left', !!r.hands?.left.closed);
       this.rig.setHand('right', !!r.hands?.right.closed);
       for (const side of ['left', 'right']) {
@@ -870,7 +870,7 @@ class App {
       // Each eye alone, for one-eye tracking (accessibility).
       gazeL: r.gazeL ?? null, gazeR: r.gazeR ?? null, gazeYL: r.gazeYL ?? 0, gazeYR: r.gazeYR ?? 0,
       // Your resting eyebrows and mouth, for the designed face.
-      browL: r.browL ?? 0, browR: r.browR ?? 0, smile: r.smile ?? 0 };
+      browL: r.browL ?? 0, browR: r.browR ?? 0, browTiltL: r.browTiltL ?? 0, browTiltR: r.browTiltR ?? 0, smile: r.smile ?? 0 };
     // Your eyes' resting (open) blink score, so the blink threshold fits your face.
     this.settings.tracking.blinkBase = { L: Math.min(0.6, r.blinkL), R: Math.min(0.6, r.blinkR) };
     this.save();

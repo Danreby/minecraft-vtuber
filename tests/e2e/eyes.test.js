@@ -51,6 +51,7 @@ test('turning floating eyes off goes back to the pixel faces', async () => {
 test('the tracker reports how many frames a second the webcam really sends', async () => {
   const c = await b.context.newPage();
   await c.goto(`${b.base}/?autostart`);
+  await c.waitForFunction(() => window.app?.tracker, null, { timeout: 30000 });   // app is set once the page has loaded
   for (let i = 0; i < 40 && !(await c.evaluate(() => app.tracker.running && app.tracker.seq > 5)); i++) {
     if (!(await c.evaluate(() => app.tracker.running))) await c.evaluate(() => app.startCamera()).catch(() => {});
     await c.waitForTimeout(500);

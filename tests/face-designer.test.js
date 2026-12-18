@@ -87,7 +87,7 @@ test('the pupils follow the floating eyes\' motion when there is one, the pose o
   assert.deepStrictEqual([plain.browL, plain.browR, plain.smile], [0.5, -1, 0.7]);
   const moved = rigInput(pose, { x: -0.8, y: 0.5, lid: { L: 0.3, R: 0.6 } });
   assert.deepStrictEqual([moved.gx, moved.gy, moved.lidL, moved.lidR], [-0.8, -0.5, 0.3, 0.6]);
-  assert.deepStrictEqual(rigInput({}), { gx: 0, gy: 0, browL: 0, browR: 0, smile: 0, lidL: 0, lidR: 0, level: 0, open: 0 });
+  assert.deepStrictEqual(rigInput({}), { gx: 0, gy: 0, browL: 0, browR: 0, tiltL: 0, tiltR: 0, smile: 0, lidL: 0, lidR: 0, level: 0, open: 0 });
 });
 
 test('a mirrored eye swaps its look ranges: more room on the left of one eye is on the right of the other', async () => {
@@ -132,19 +132,19 @@ test('eyebrows and smile: relative to the calibrated face, mirrored, eased, and 
   const { PoseFilter, expressionValues } = await import('../src/tracking.js');
   const { DEFAULTS } = await import('../src/settings.js');
   assert.deepStrictEqual(expressionValues({ browInnerUp: 0.4, browOuterUpLeft: 0.6, browDownRight: 0.3, mouthSmileLeft: 0.8, mouthSmileRight: 0.6 }),
-    { browL: 0.5, browR: 0.2 - 0.3, smile: 0.7 });
+    { browL: 0.5, browR: 0.2 - 0.3, browTiltL: 0.4 - 0.6, browTiltR: 0.4 - 0.3, smile: 0.7 });
   const s = DEFAULTS(); s.tracking.mirror = false;
   s.tracking.neutral = { yaw: 0, pitch: 0, roll: 0, x: 0, y: 0, gaze: 0, gazeY: 0, browL: 0.1, browR: 0.1, smile: 0.05 };
   const f = new PoseFilter();
   const raw = (t) => ({ yaw: 0, pitch: 0, roll: 0, x: 0, y: 0, z: 0, blinkL: 0.05, blinkR: 0.05, jaw: 0, gaze: 0, gazeY: 0, t, browL: 0.4, browR: 0.1, smile: 0.4 });
   let p, now = 0;
   p = f.update(raw(now += 33), s, 1 / 30, now, 1);
-  assert.ok(p.browL > 0 && p.browL < 0.75, `eased, not jumped: ${p.browL}`);
+  assert.ok(p.browL > 0 && p.browL < 0.9, `eased, not jumped: ${p.browL}`);
   for (let i = 2; i < 40; i++) p = f.update(raw(now += 33), s, 1 / 30, now, i);
-  assert.ok(Math.abs(p.browL - 0.75) < 0.02 && Math.abs(p.browR) < 0.02 && Math.abs(p.smile - 0.7) < 0.02, JSON.stringify(p));
+  assert.ok(Math.abs(p.browL - 0.9) < 0.02 && Math.abs(p.browR) < 0.02 && Math.abs(p.smile - 0.7) < 0.02, JSON.stringify(p));
   s.tracking.mirror = true;
   for (let i = 40; i < 80; i++) p = f.update(raw(now += 33), s, 1 / 30, now, i);
-  assert.ok(Math.abs(p.browR - 0.75) < 0.02 && Math.abs(p.browL) < 0.02, 'mirrored: the other eyebrow');
+  assert.ok(Math.abs(p.browR - 0.9) < 0.02 && Math.abs(p.browL) < 0.02, 'mirrored: the other eyebrow');
   for (let i = 0; i < 40; i++) p = f.update(null, s, 1 / 30, now += 33, 80);
   assert.ok(Math.abs(p.browR) < 0.02 && Math.abs(p.smile) < 0.02, 'no face: back to rest');
 });
@@ -153,4 +153,29 @@ test('the overlay gets the eyebrows and smile', async () => {
   const { packPose } = await import('../src/sync.js');
   const msg = packPose({ headYaw: 0, headPitch: 0, headRoll: 0, lean: 0, browL: 0.12345, browR: -0.5, smile: 0.25, talk: 0 }, 1);
   assert.deepStrictEqual([msg.browL, msg.browR, msg.smile], [0.123, -0.5, 0.25]);
+});
+
+test('brow tilt: worried lifts the inner ends, angry drops them, mirrored per side', async () => {
+  const { expressionValues } = await import('../src/tracking.js');
+  const worried = expressionValues({ browInnerUp: 0.8 });
+  assert.ok(worried.browTiltL > 0.5 && worried.browTiltR > 0.5);
+  const angry = expressionValues({ browDownLeft: 0.7, browDownRight: 0.7 });
+  assert.ok(angry.browTiltL < -0.5 && angry.browL < -0.5, 'angry lowers and tilts down');
+  const surprised = expressionValues({ browInnerUp: 0.8, browOuterUpLeft: 0.8, browOuterUpRight: 0.8 });
+  assert.ok(surprised.browL > 0.7 && Math.abs(surprised.browTiltL) < 1e-9, 'surprise raises without tilting');
+});
+
+test('eyebrow expressiveness 0 holds the brows still; 2 moves them further', async () => {
+  const { PoseFilter } = await import('../src/tracking.js');
+  const { DEFAULTS } = await import('../src/settings.js');
+  const run = (amount) => {
+    const s = DEFAULTS(); s.tracking.mirror = false; s.face.browAmount = amount;
+    s.tracking.neutral = { yaw: 0, pitch: 0, roll: 0, x: 0, y: 0, gaze: 0, gazeY: 0, browL: 0, browR: 0, browTiltL: 0, browTiltR: 0, smile: 0 };
+    const f = new PoseFilter(); let p, now = 0;
+    for (let i = 1; i < 40; i++) p = f.update({ yaw: 0, pitch: 0, roll: 0, x: 0, y: 0, z: 0, blinkL: 0.05, blinkR: 0.05, jaw: 0, gaze: 0, gazeY: 0, t: now += 33, browL: 0.1, browR: 0.1, browTiltL: -0.1, browTiltR: -0.1, smile: 0 }, s, 1 / 30, now, i);
+    return p;
+  };
+  assert.ok(Math.abs(run(0).browL) < 1e-6 && Math.abs(run(0).browTiltL) < 1e-6);
+  const one = run(1), two = run(2);
+  assert.ok(two.browL > one.browL * 1.8 && two.browTiltL < one.browTiltL * 1.8, JSON.stringify({ one: one.browTiltL, two: two.browTiltL }));
 });

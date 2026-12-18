@@ -56,6 +56,9 @@ const EYE_RANGE_Y = 0.5;   // how far up or down an iris moves (pixels)
 
 function srgb(r, g, b) { _c.setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace); return [_c.r, _c.g, _c.b]; }
 
+// Iris or lid movement (skin pixels) too small to see at any zoom: the quads are left where they are.
+const IRIS_STILL = 0.002;
+
 class GeoBuffer {
   constructor() { this.pos = []; this.nor = []; this.col = []; this.idx = []; }
   // One axis-aligned face of a box centred at c with half-sizes hs.
@@ -502,7 +505,7 @@ export class Avatar {
 
   placeIrises(pose, settings, hidden = false) {
     if (!this.irises.length) return null;
-    for (const it of this.irises) it.mesh.visible = !hidden;
+    for (const it of this.irises) { it.mesh.visible = !hidden; if (hidden) it.placed = null; }
     if (hidden) return null;
     const m = this.eyeMotion;
     const u = Math.max(-1, Math.min(1, m.x)), w = Math.max(-1, Math.min(1, m.y));
@@ -517,7 +520,12 @@ export class Avatar {
       it.lid = m.lid[eye.side];
       shut[eye.side] = it.lid > 0.97;
       mesh.visible = !shut[eye.side];
-      if (!mesh.visible) continue;
+      if (!mesh.visible) { it.placed = null; continue; }
+      // Most frames the iris and lids have not moved a visible amount (eyes at rest, or the spring has
+      // settled): keep the quads as they are and skip re-uploading the geometry to the GPU.
+      const was = it.placed;
+      if (was && Math.abs(was[0] - it.dx) < IRIS_STILL && Math.abs(was[1] - it.dy) < IRIS_STILL && Math.abs(was[2] - it.lid) < IRIS_STILL) continue;
+      it.placed = [it.dx, it.dy, it.lid];
       const box = eyeBox(eye);
       const lids = lidRects(eye, it.lid);
       const rects = [...irisRects(eye, it.dx, it.dy)];

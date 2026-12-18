@@ -106,3 +106,34 @@ test('vertical gaze and how closed each eye is come out of the filter', async ()
   for (let i = 0; i < 20; i++) p = g.update({ yaw: 0, pitch: 0, roll: 0, x: 0, blinkL: 0.05, blinkR: 0.4, gaze: 0, gazeY: 0 }, s, 1 / 30, 1000 + i * 33, i + 1);
   assert.ok(p.lidL > 0.3 && p.lidR < 0.05);
 });
+
+test('a tilted head reads the same gaze once the image aspect is taken into account', async () => {
+  const { irisOffset } = await import('../src/gaze.js');
+  // A 4:3 image, head rolled 30°: the corner line is tilted on screen and the iris sits in the middle
+  // of the eye, a little above that line (as it does in a real eye). In square units it reads 0;
+  // read in raw (unequal) units the tilt leaks its height into the sideways reading.
+  const aspect = 4 / 3, ang = Math.PI / 6, L = 0.1;
+  const lm = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.5, z: 0 }));
+  // f along the eye, u across it (up), both in square units of the eye's width.
+  const at = (x0, y0, f, u = 0) => ({ x: x0 + (Math.cos(ang) * L * f + Math.sin(ang) * L * u) / aspect, y: y0 + Math.sin(ang) * L * f - Math.cos(ang) * L * u, z: 0 });
+  for (const [a, b, i, x0] of [[33, 133, 468, 0.3], [362, 263, 473, 0.6]]) { lm[a] = at(x0, 0.4, 0); lm[b] = at(x0, 0.4, 1); lm[i] = at(x0, 0.4, 0.5, 0.15); }
+  assert.ok(Math.abs(irisOffset(lm, aspect)) < 1e-9);
+  assert.ok(Math.abs(irisOffset(lm, 1)) > 0.01, 'without the aspect the tilt bends the reading');
+});
+
+test('the eye the camera sees squarely counts more than a foreshortened one', async () => {
+  const { irisOffset } = await import('../src/gaze.js');
+  const lm = face(0.5);
+  // Head turned: the subject's left eye looks half as wide, and its iris reads off-centre.
+  lm[263] = { x: 0.65, y: 0.4, z: 0 }; lm[473] = { x: 0.65, y: 0.4, z: 0 };   // iris at its right corner: +1
+  const v = irisOffset(lm);
+  assert.ok(v > 0 && v < 0.5, `weighted towards the wide eye's 0, not the plain average 0.5: ${v}`);
+});
+
+test('irisDrop: how far the irises sit below the corner lines, as a fraction of the eye width', async () => {
+  const { irisDrop } = await import('../src/gaze.js');
+  const lm = face(0.5);
+  lm[468] = { ...lm[468], y: 0.41 }; lm[473] = { ...lm[473], y: 0.41 };
+  assert.ok(Math.abs(irisDrop(lm) - 0.1) < 1e-9);
+  assert.strictEqual(irisDrop(null), null);
+});

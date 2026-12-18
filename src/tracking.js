@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { OneEuro, stabilityToMinCutoff, responseToBeta } from './filters.js';
 import { BodyOwner } from './body-owner.js';
 import { BlinkDetector } from './blink.js';
-import { irisOffset, irisOffsets, GazeGate } from './gaze.js';
+import { eyeReadings, GazeGate } from './gaze.js';
 import { effectiveThreshold } from './blink.js';
 
 const WASM = '/node_modules/@mediapipe/tasks-vision/wasm';
@@ -473,19 +473,25 @@ export class FaceTracker {
     this._m.decompose(this._p, this._q, this._s);
     this._e.setFromQuaternion(this._q, 'YXZ');
     const bs = face.blendshapes;
-    const irises = irisOffsets(face.landmarks);
+    // Both eyes' irises against their corners, in square image units (the camera's aspect), read once.
+    const eyes = eyeReadings(face.landmarks, this.video?.videoWidth ? this.aspect : 1);
+    const lookY = (down, up) => (bs[down] ?? 0) - (bs[up] ?? 0);
+    const bsYL = lookY('eyeLookDownLeft', 'eyeLookUpLeft'), bsYR = lookY('eyeLookDownRight', 'eyeLookUpRight');
     this.raw = {
       t: this.sampleT,                                      // capture time, ms
       yaw: this._e.y, pitch: this._e.x, roll: this._e.z,
       x: this._p.x, y: this._p.y, z: this._p.z,            // centimetres-ish, camera space
       blinkL: bs.eyeBlinkLeft ?? 0, blinkR: bs.eyeBlinkRight ?? 0,  // subject's own left/right
       jaw: bs.jawOpen ?? 0,
-      gaze: irisOffset(face.landmarks),                     // irises in their eyes, image-right positive (null: no iris points)
-      // Up/down from the look blendshapes: down positive. (The iris points barely move vertically.)
-      gazeY: ((bs.eyeLookDownLeft ?? 0) + (bs.eyeLookDownRight ?? 0) - (bs.eyeLookUpLeft ?? 0) - (bs.eyeLookUpRight ?? 0)) / 2,
-      // Each eye alone, for one-eye tracking (accessibility): iris offsets and look up/down.
-      gazeL: irises?.L ?? null, gazeR: irises?.R ?? null,
-      gazeYL: (bs.eyeLookDownLeft ?? 0) - (bs.eyeLookUpLeft ?? 0), gazeYR: (bs.eyeLookDownRight ?? 0) - (bs.eyeLookUpRight ?? 0),
+      // Irises in their eyes, image-right positive, the less foreshortened eye counting more (null: no iris points).
+      gaze: eyes ? weigh(eyes, 'x') : null,
+      // Up/down, down positive: the look blendshapes and where the irises sit below their corner lines,
+      // half each. Either alone is weak (the irises move little up and down, and the lids follow them),
+      // together they hold steadier.
+      gazeY: fuseY((bsYL + bsYR) / 2, eyes && weigh(eyes, 'y')),
+      // Each eye alone, for one-eye tracking (accessibility).
+      gazeL: eyes?.[1].x ?? null, gazeR: eyes?.[0].x ?? null,
+      gazeYL: fuseY(bsYL, eyes?.[1].y), gazeYR: fuseY(bsYR, eyes?.[0].y),
       // For the designed face (facerig.js): eyebrows (+ raised) and smile (+) / frown (-), the subject's own sides.
       ...expressionValues(bs),
     };
@@ -493,12 +499,27 @@ export class FaceTracker {
   }
 }
 
-/** Eyebrows (+ raised, - lowered, subject's own sides) and smile (+) / frown (-) from the face blendshapes. */
+/** Both eyes' readings (gaze.js) together, the wider (less foreshortened) eye counting more. */
+function weigh(eyes, key) {
+  const wR = eyes[0].w ** 2, wL = eyes[1].w ** 2;
+  return (eyes[0][key] * wR + eyes[1][key] * wL) / (wR + wL);
+}
+/** Up/down gaze: the look blendshapes, and where the iris sits below its corner line when it can be seen. */
+const fuseY = (bs, drop) => (Number.isFinite(drop) ? (bs + drop * IRIS_Y_GAIN) / 2 : bs);
+
+/**
+ * Eyebrows and smile from the face blendshapes (the subject's own sides), split the way Live2D models
+ * split them (ParamBrowY / ParamBrowAngle): how high each brow is (+ raised, - lowered) and how it
+ * tilts (+ inner end up: worried, surprised; - inner end down: angry, focused). browDown is mostly the
+ * inner end pulled down and in, so it lowers the brow and tilts it. Smile (+) / frown (-).
+ */
 export function expressionValues(bs) {
   const b = (k) => bs?.[k] ?? 0;
   return {
     browL: (b('browInnerUp') + b('browOuterUpLeft')) / 2 - b('browDownLeft'),
     browR: (b('browInnerUp') + b('browOuterUpRight')) / 2 - b('browDownRight'),
+    browTiltL: b('browInnerUp') - b('browOuterUpLeft') - b('browDownLeft'),
+    browTiltR: b('browInnerUp') - b('browOuterUpRight') - b('browDownRight'),
     smile: (b('mouthSmileLeft') + b('mouthSmileRight') - b('mouthFrownLeft') - b('mouthFrownRight')) / 2,
   };
 }
@@ -512,12 +533,15 @@ export function eyeValues(v, eye) {
   const e = eye === 'left' ? 'L' : 'R';
   // ?? : a calibration saved before one-eye tracking only has the two-eye values.
   return { ...v, blinkL: v[`blink${e}`], blinkR: v[`blink${e}`], gaze: v[`gaze${e}`] ?? v.gaze, gazeY: v[`gazeY${e}`] ?? v.gazeY,
-    ...(v[`brow${e}`] !== undefined ? { browL: v[`brow${e}`], browR: v[`brow${e}`] } : {}) };
+    ...(v[`brow${e}`] !== undefined ? { browL: v[`brow${e}`], browR: v[`brow${e}`] } : {}),
+    ...(v[`browTilt${e}`] !== undefined ? { browTiltL: v[`browTilt${e}`], browTiltR: v[`browTilt${e}`] } : {}) };
 }
 
 /** Turns raw tracker output into a smoothed avatar pose. */
 const GAZE_THRESHOLD = 0.25;     // iris offset (after sensitivity) that counts as looking aside
 const GAZE_RANGE = 0.3;          // iris offset that moves a floating iris all the way across
+const IRIS_Y_GAIN = 6;           // iris drop (fraction of the eye's width) to the look-blendshape scale
+const BLINK_HOLD = 0.3;          // blink score over the open-eye base where the iris points stop being trusted
 const GAZE_RANGE_Y = 0.4;        // look-down minus look-up score that moves it all the way down
 const LID_DEAD = 0.08;           // blink score above the open-eye base before an eyelid starts to drop
 const PREDICT_MAX_S = 0.15;      // lead at predict = 1, seconds
@@ -526,12 +550,12 @@ const PREDICT_MAX_RAD = 0.25;    // never aim further ahead than this
 const OCCLUSION_ROLLBACK_MS = 200;   // a hand is noticed this late at most: hold the pose from before
 const BRIDGE_MAX_S = 0.1;        // carry the head along its speed for at most this long after a sample
 const SPRING = 2;                // easing spring stiffness relative to the old easing rate
-const EXPR_GAIN = { brow: 2.5, smile: 2 };   // a clear expression, over the calibrated face, reaches about 1
+const EXPR_GAIN = { brow: 3, tilt: 2.5, smile: 2 };   // a clear expression, over the calibrated face, reaches about 1 (at expressiveness 1)
 const EXPR_RATE = 18;            // 1/s: how fast the drawn eyebrows and smile follow (a soft follow, no lag you notice)
 
 export class PoseFilter {
   constructor() {
-    this.pose = { headYaw: 0, headPitch: 0, headRoll: 0, lean: 0, blinkL: false, blinkR: false, mouthLevel: 0, talk: 0, gaze: 0, gazeX: 0, gazeY: 0, lidL: 0, lidR: 0, eyesTracked: false, browL: 0, browR: 0, smile: 0, t: 0, lost: false };
+    this.pose = { headYaw: 0, headPitch: 0, headRoll: 0, lean: 0, blinkL: false, blinkR: false, mouthLevel: 0, talk: 0, gaze: 0, gazeX: 0, gazeY: 0, lidL: 0, lidR: 0, eyesTracked: false, browL: 0, browR: 0, browTiltL: 0, browTiltR: 0, smile: 0, t: 0, lost: false };
     this.reset();
   }
 
@@ -594,8 +618,14 @@ export class PoseFilter {
         this.sampleT = t * 1000;
         for (const f of Object.values(e)) f.set(params);
         const prev = this.measured;
-        this.gazeVal = Number.isFinite(raw.gaze) ? this.gazeEuro.filter(raw.gaze, t) : null;
-        this.gazeYVal = Number.isFinite(raw.gazeY) ? this.gazeYEuro.filter(raw.gazeY, t) : 0;
+        // While the eyes close the iris points slide with the lids and "look down" fires: hold the gaze
+        // from before the blink instead of letting the irises dip and jump back each time.
+        const bb = tr.blinkBase || { L: 0, R: 0 };
+        const closing = Math.max((raw.blinkL ?? 0) - (bb.L || 0), (raw.blinkR ?? 0) - (bb.R || 0)) > BLINK_HOLD;
+        if (!(closing && this.gazeVal !== null)) {
+          this.gazeVal = Number.isFinite(raw.gaze) ? this.gazeEuro.filter(raw.gaze, t) : null;
+          this.gazeYVal = Number.isFinite(raw.gazeY) ? this.gazeYEuro.filter(raw.gazeY, t) : 0;
+        }
         this.lidVal = { L: this.lidEuro.L.filter(raw.blinkL ?? 0, t), R: this.lidEuro.R.filter(raw.blinkR ?? 0, t) };
         this.measured = {
           ...raw,
@@ -615,14 +645,17 @@ export class PoseFilter {
     // Eyebrows and smile for the designed face, relative to the calibrated face; back to rest without a face.
     {
       const n = eyeValues(tr.neutral, eye) || {}, c = (v) => Math.max(-1, Math.min(1, Number.isFinite(v) ? v : 0));
-      let browL = 0, browR = 0, smile = 0;
+      let browL = 0, browR = 0, tiltL = 0, tiltR = 0, smile = 0;
       if (good) {
-        browL = c((good.browL - (n.browL || 0)) * EXPR_GAIN.brow); browR = c((good.browR - (n.browR || 0)) * EXPR_GAIN.brow);
+        const amt = settings.face?.browAmount ?? 1, gb = EXPR_GAIN.brow * amt, gt = EXPR_GAIN.tilt * amt;
+        browL = c((good.browL - (n.browL || 0)) * gb); browR = c((good.browR - (n.browR || 0)) * gb);
+        tiltL = c(((good.browTiltL ?? 0) - (n.browTiltL || 0)) * gt); tiltR = c(((good.browTiltR ?? 0) - (n.browTiltR || 0)) * gt);
         smile = c((good.smile - (n.smile || 0)) * EXPR_GAIN.smile);
-        if (tr.mirror) [browL, browR] = [browR, browL];
+        if (tr.mirror) { [browL, browR] = [browR, browL]; [tiltL, tiltR] = [tiltR, tiltL]; }
       }
       const k = 1 - Math.exp(-Math.max(0, dt) * EXPR_RATE);
       p.browL += (browL - p.browL) * k; p.browR += (browR - p.browR) * k; p.smile += (smile - p.smile) * k;
+      p.browTiltL += (tiltL - p.browTiltL) * k; p.browTiltR += (tiltR - p.browTiltR) * k;
     }
 
     let target, returning = false;
