@@ -34,7 +34,7 @@ after(async () => { await b?.close(); });
 
 test('shows the setup steps', async () => {
   const titles = await page.$$eval('#home .home-step h2', (els) => els.map((e) => e.textContent.trim()));
-  assert.deepStrictEqual(titles, ['Skin', 'Câmera', 'Microfone', 'Itens', 'Poses', 'Streamlabs']);
+  assert.deepStrictEqual(titles, ['Skin', 'Câmera', 'Microfone', 'Rosto', 'Itens', 'Poses', 'Streamlabs']);
 });
 
 test('the advanced panel starts hidden and toggles', async () => {

@@ -56,9 +56,16 @@ Outras opções do projeto original ficam no painel Avançado:
 - **Mouth → Disable mouth:** a boca nunca abre.
 - **Scene & camera → Camera follows your face:** a câmera gira junto com a cabeça.
 
-### Rosto desenhado
+### Rosto
 
-Em Avançado → **Expressions**, marque **Use designed eyes** e/ou **Use designed mouth**. O rosto passa a ser desenhado por cima da cabeça, com pupila que desliza, pálpebra que desce de cima, sobrancelhas que sobem e descem com as suas e boca que sorri e se abre ao falar. Ao ligar, o app lê os olhos, as íris, as sobrancelhas e a boca da sua skin e monta o desenho no mesmo lugar e nas mesmas cores, então em repouso ele fica igual à skin.
+A seção **Rosto** do Início junta o que mexe no rosto:
+- **Olhos:** íris flutuantes (o padrão), olhos desenhados ou os pixels da própria skin.
+- **Boca desenhada:** liga e desliga a boca desenhada. Desligada, fica a boca da skin.
+- **A boca mexe quando eu falo:** desmarque para a boca nunca abrir.
+- **Sobrancelhas:** quanto as sobrancelhas dos olhos desenhados acompanham as suas. Elas sobem, descem e se inclinam: a ponta perto do nariz desce quando você franze a testa e sobe quando faz cara de preocupado.
+- **Ajustar à minha skin**, **Editar rosto desenhado** e **Pintar rostos**.
+
+O resto deste trecho explica o rosto desenhado em detalhe. Em Avançado → **Expressions** ficam as mesmas opções: **Use designed eyes**, **Use designed mouth**, **Fit designed face to my skin** e **Eyebrow expressiveness**. O rosto passa a ser desenhado por cima da cabeça, com pupila que desliza, pálpebra que desce de cima, sobrancelhas que sobem e descem com as suas e boca que sorri e se abre ao falar. Ao ligar, o app lê os olhos, as íris, as sobrancelhas e a boca da sua skin e monta o desenho no mesmo lugar e nas mesmas cores, então em repouso ele fica igual à skin.
 
 Os olhos desenhados seguem o mesmo movimento das íris flutuantes: o olhar da câmera, as olhadas para o lado, a cabeça que puxa o olhar e as pálpebras. As íris flutuantes somem enquanto os olhos desenhados estão ligados e voltam quando você desliga.
 
@@ -177,6 +184,7 @@ Pull or download the new version, run `npm install` again, then restart. Your se
 - **Losing the face** (for example, turning too far): the model holds its last pose until tracking comes back, then turns smoothly back. One-frame tracking glitches are ignored, and *Max head turn speed* limits how fast the head can move. Set *Face lost: re-centre after* if you'd rather it drift back to centre after some seconds.
 - **Faces:** *Expressions → Open face editor* lets you paint the head's front for each state: **Normal**, **Eyes closed**, **Talking** and **Loud**. Painted squares replace the skin there, and empty squares show the skin. Starter faces are guessed from your skin, and the model shows the face you're editing while you paint.
 - **Mouth:** in *Mouth (mic + face)*, choose a *Mouth source*: mic only, face tracking only, **either** (mic or face can open it; the default) or **must agree** (it opens only when the mic hears you *and* your mouth is open, so background noise and keyboard clicks are ignored). If one input isn't available, for example your face leaves the frame, the other one is used. The meter shows a mic bar and a face bar, each with white and red marks for its *talking* and *loud* thresholds. Set the mic's talking mark just above your background noise.
+- **Face (Início → Rosto):** eyes mode, designed mouth on/off, mouth moves when talking, eyebrow expressiveness, fit to skin, designer and painter, all in one place. Designed eyebrows rise, fall and tilt (inner end down when you frown, up when you worry).
 - **Designed face:** *Expressions → Use designed eyes / Use designed mouth* draws the face on a layer over the head: pupils that slide, lids that close from the top, brows that follow yours and a mouth that smiles and opens. Turning it on reads the eyes, irises, brows and mouth from your skin and draws them in the same place and colours, so at rest it looks like the skin. The designed eyes take the floating irises' motion (gaze, glances, head lead and lids), and the floating irises hide while they are on. *Open face designer* edits it by hand; *Fit to my skin* builds it again from the skin.
 - **Blinks** come from the webcam. Turn on *Separate eyes (winks)* so each half of the *Eyes closed* face closes on its own.
 - **Look:** *Model* has voxel size, outer-layer style and depth, and shading. *Lighting* has exposure, ambient and sky light, and add/remove lights with colour, intensity, position and shadows.

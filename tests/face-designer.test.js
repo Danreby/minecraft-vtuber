@@ -154,3 +154,28 @@ test('the overlay gets the eyebrows and smile', async () => {
   const msg = packPose({ headYaw: 0, headPitch: 0, headRoll: 0, lean: 0, browL: 0.12345, browR: -0.5, smile: 0.25, talk: 0 }, 1);
   assert.deepStrictEqual([msg.browL, msg.browR, msg.smile], [0.123, -0.5, 0.25]);
 });
+
+test('brow tilt: worried lifts the inner ends, angry drops them, mirrored per side', async () => {
+  const { expressionValues } = await import('../src/tracking.js');
+  const worried = expressionValues({ browInnerUp: 0.8 });
+  assert.ok(worried.browTiltL > 0.5 && worried.browTiltR > 0.5);
+  const angry = expressionValues({ browDownLeft: 0.7, browDownRight: 0.7 });
+  assert.ok(angry.browTiltL < -0.5 && angry.browL < -0.5, 'angry lowers and tilts down');
+  const surprised = expressionValues({ browInnerUp: 0.8, browOuterUpLeft: 0.8, browOuterUpRight: 0.8 });
+  assert.ok(surprised.browL > 0.7 && Math.abs(surprised.browTiltL) < 1e-9, 'surprise raises without tilting');
+});
+
+test('eyebrow expressiveness 0 holds the brows still; 2 moves them further', async () => {
+  const { PoseFilter } = await import('../src/tracking.js');
+  const { DEFAULTS } = await import('../src/settings.js');
+  const run = (amount) => {
+    const s = DEFAULTS(); s.tracking.mirror = false; s.face.browAmount = amount;
+    s.tracking.neutral = { yaw: 0, pitch: 0, roll: 0, x: 0, y: 0, gaze: 0, gazeY: 0, browL: 0, browR: 0, browTiltL: 0, browTiltR: 0, smile: 0 };
+    const f = new PoseFilter(); let p, now = 0;
+    for (let i = 1; i < 40; i++) p = f.update({ yaw: 0, pitch: 0, roll: 0, x: 0, y: 0, z: 0, blinkL: 0.05, blinkR: 0.05, jaw: 0, gaze: 0, gazeY: 0, t: now += 33, browL: 0.1, browR: 0.1, browTiltL: -0.1, browTiltR: -0.1, smile: 0 }, s, 1 / 30, now, i);
+    return p;
+  };
+  assert.ok(Math.abs(run(0).browL) < 1e-6 && Math.abs(run(0).browTiltL) < 1e-6);
+  const one = run(1), two = run(2);
+  assert.ok(two.browL > one.browL * 1.8 && two.browTiltL < one.browTiltL * 1.8, JSON.stringify({ one: one.browTiltL, two: two.browTiltL }));
+});

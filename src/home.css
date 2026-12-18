@@ -160,3 +160,5 @@ body.overlay-mode #home { display: none !important; }
 }
 .home-pose kbd:empty { display: none; }
 .home-pose[aria-pressed="true"] kbd { color: #b9efe5; }
+/* On/off buttons (Boca desenhada): pressed reads as on, in the same teal as the main actions. */
+#home button[aria-pressed="true"]:not(.home-pose) { background: var(--teal-deep); border-color: var(--teal); color: #e9fffa; }
