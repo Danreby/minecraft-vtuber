@@ -2,7 +2,7 @@
 // window, which keeps tracking at full speed when a fullscreen game covers it.
 // The OBS / Streamlabs overlay stays at http://localhost:8417/overlay.
 const { app, BrowserWindow, Tray, Menu, dialog, clipboard, session, shell, nativeImage } = require('electron');
-const { sameOrigin } = require('./urls.js');
+const { sameOrigin, isOutputWindow } = require('./urls.js');
 const path = require('path');
 const fs = require('fs');
 const { start } = require('../server.js');
@@ -78,9 +78,24 @@ function createWindow() {
   win.loadURL(ORIGIN);
 
   // Links to other sites open in the normal browser.
+  // The output window (the model on green, for window capture) is the app's own page, in its own window.
   win.webContents.setWindowOpenHandler(({ url }) => {
+    if (isOutputWindow(url, ORIGIN)) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 1280, height: 720, title: 'Minecraft VTuber: saída', icon: ICON, autoHideMenuBar: true, backgroundColor: '#00ff00',
+          // Captured by OBS or a screen share even when covered: never slow it down.
+          webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
+        },
+      };
+    }
     if (url.startsWith('https:')) shell.openExternal(url);
     return { action: 'deny' };
+  });
+  win.webContents.on('did-create-window', (child) => {   // the output window stays on this app's pages too
+    child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    child.webContents.on('will-navigate', (e, url) => { if (!sameOrigin(url, ORIGIN)) e.preventDefault(); });
   });
   win.webContents.on('will-navigate', (e, url) => { if (!sameOrigin(url, ORIGIN)) e.preventDefault(); });
   win.webContents.on('will-redirect', (e, url) => { if (!sameOrigin(url, ORIGIN)) e.preventDefault(); });

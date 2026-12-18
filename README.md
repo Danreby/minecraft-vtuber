@@ -56,6 +56,18 @@ Outras opções do projeto original ficam no painel Avançado:
 - **Mouth → Disable mouth:** a boca nunca abre.
 - **Scene & camera → Camera follows your face:** a câmera gira junto com a cabeça.
 
+### Rosto desenhado
+
+Em Avançado → **Expressions**, marque **Use designed eyes** e/ou **Use designed mouth**. O rosto passa a ser desenhado por cima da cabeça, com pupila que desliza, pálpebra que desce de cima, sobrancelhas que sobem e descem com as suas e boca que sorri e se abre ao falar. Ao ligar, o app lê os olhos, as íris, as sobrancelhas e a boca da sua skin e monta o desenho no mesmo lugar e nas mesmas cores, então em repouso ele fica igual à skin.
+
+Os olhos desenhados seguem o mesmo movimento das íris flutuantes: o olhar da câmera, as olhadas para o lado, a cabeça que puxa o olhar e as pálpebras. As íris flutuantes somem enquanto os olhos desenhados estão ligados e voltam quando você desliga.
+
+Para ajustar à mão, clique em **🎨 Open face designer**. Os controles de teste mexem o rosto sem webcam, e **Fit to my skin** refaz o desenho a partir da skin. Depois de editado, o desenho não muda sozinho ao trocar de skin; use **Start over from my skin** para refazê-lo. O desenho também aparece no Streamlabs.
+
+### Busca e tamanho do texto
+
+A caixa **Search settings…** no topo do painel Avançado mostra só as opções cujo nome tem o que você digitou, com as seções abertas. Apagar o texto devolve o painel como estava. Em **Accessibility → Text size**, o painel inteiro cresce junto com o texto.
+
 ### Adicionar ao Streamlabs Desktop
 
 1. Em Fontes, clique em **+** e escolha **Navegador**.
@@ -63,6 +75,8 @@ Outras opções do projeto original ficam no painel Avançado:
 3. Deixe desmarcado **Desligar a fonte quando não estiver visível**.
 
 Quando der certo, o passo Streamlabs da tela Início mostra "Streamlabs conectado". O fundo do overlay é transparente.
+
+Para Discord, Zoom ou captura de janela, use **OBS (Browser Source) → Open output window (green)**. Ela abre o modelo sozinho numa janela com fundo verde; capture essa janela e aplique um filtro de Chroma Key.
 
 Deixe o app aberto durante a live. Minimizado ou na bandeja (o ícone perto do relógio), ele para de desenhar o 3D para poupar a placa de vídeo, mas continua rastreando e mandando a pose para o Streamlabs.
 
@@ -163,10 +177,12 @@ Pull or download the new version, run `npm install` again, then restart. Your se
 - **Losing the face** (for example, turning too far): the model holds its last pose until tracking comes back, then turns smoothly back. One-frame tracking glitches are ignored, and *Max head turn speed* limits how fast the head can move. Set *Face lost: re-centre after* if you'd rather it drift back to centre after some seconds.
 - **Faces:** *Expressions → Open face editor* lets you paint the head's front for each state: **Normal**, **Eyes closed**, **Talking** and **Loud**. Painted squares replace the skin there, and empty squares show the skin. Starter faces are guessed from your skin, and the model shows the face you're editing while you paint.
 - **Mouth:** in *Mouth (mic + face)*, choose a *Mouth source*: mic only, face tracking only, **either** (mic or face can open it; the default) or **must agree** (it opens only when the mic hears you *and* your mouth is open, so background noise and keyboard clicks are ignored). If one input isn't available, for example your face leaves the frame, the other one is used. The meter shows a mic bar and a face bar, each with white and red marks for its *talking* and *loud* thresholds. Set the mic's talking mark just above your background noise.
+- **Designed face:** *Expressions → Use designed eyes / Use designed mouth* draws the face on a layer over the head: pupils that slide, lids that close from the top, brows that follow yours and a mouth that smiles and opens. Turning it on reads the eyes, irises, brows and mouth from your skin and draws them in the same place and colours, so at rest it looks like the skin. The designed eyes take the floating irises' motion (gaze, glances, head lead and lids), and the floating irises hide while they are on. *Open face designer* edits it by hand; *Fit to my skin* builds it again from the skin.
 - **Blinks** come from the webcam. Turn on *Separate eyes (winks)* so each half of the *Eyes closed* face closes on its own.
 - **Look:** *Model* has voxel size, outer-layer style and depth, and shading. *Lighting* has exposure, ambient and sky light, and add/remove lights with colour, intensity, position and shadows.
 - **Performance:** turn on *Performance → Show FPS counter* to see render FPS, tracking FPS, what your webcam actually delivers, and how many milliseconds the face and body trackers take. *Fast preset* applies the cheap options in one click. You can also ask for a 60 fps webcam, run arm tracking every 2nd or 3rd frame, lower the render resolution, cap the render FPS and set shadow quality. Keep the browser window visible while streaming, because browsers slow down hidden windows.
 - **Background:** *Scene & camera → Background → Image / video*. Upload any image (PNG, JPG, GIF, WebP) or a looping video, or paste an image URL. You can choose fill, fit, stretch, centre or tile, and add blur and darken. Dropping a file onto the page works too: skin-sized PNGs (64×64 or 64×32) load as the skin, and anything else becomes the background. The background is saved in the browser and included in exported settings files.
+- **Search and text size:** the box at the top of the panel filters the settings by name. *Accessibility → Text size* zooms the whole panel.
 - **H** hides all UI. Drag to orbit, scroll to zoom, right-drag to pan.
 
 ## Streaming with OBS
@@ -192,13 +208,14 @@ Notes:
 - **Shared storage:** settings, skin, painted faces and background are also stored by the server in `data/`. That's how OBS, which has its own separate browser storage, gets them.
 
 ### Window Capture (alternative)
-Set the background to **Green screen** (or an image), press **H** to hide the UI, and add a **Window Capture** of the browser window in OBS. With green screen, add a **Chroma Key** filter.
+*OBS (Browser Source) → Open output window (green)* opens just the model on green in its own window. Capture that window (OBS, Discord, Zoom) and add a **Chroma Key** filter. You can also set the background to **Green screen** (or an image), press **H** to hide the UI and capture the main window.
 
 The webcam and mic turn back on automatically if they were on last time. Use *Save / load settings* to export everything to a file, including the skin and background.
 
 ## Files
 - `src/model.js`: turns the skin into voxel geometry and rigs it. The head is rebuilt for each expression
 - `src/faces.js` / `src/editor.js`: expression faces and the pixel editor
+- `src/facerig.js` / `src/studio.js` / `src/face-fit.js`: the designed face, the face designer and fitting it to the skin
 - `src/audio.js`: mic level and the mouth open/loud gate
 - `src/tracking.js`: webcam, MediaPipe Face Landmarker and Pose Landmarker, plus head-pose smoothing
 - `src/arms.js`: body landmarks to arm rotations (upper arm, elbow hinge, hand twist)

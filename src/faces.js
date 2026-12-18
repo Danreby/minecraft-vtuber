@@ -77,7 +77,9 @@ function applyPatch(data, orig, s, patch, showOuter, layer, only, side = 'front'
 /**
  * Skin pixels for one expression state.
  * state: { eyeR: bool (character's right eye = left half of grid), eyeL: bool, mouth: 0|1|2,
- *   whites: patch with the white of the eyes (floating irises), gaze: -1|0|1 }
+ *   whites: patch with the white of the eyes (floating irises), gaze: -1|0|1,
+ *   designedEyes, designedMouth: bool (under the designed eyes / mouth, facerig.js: the Default face replaces
+ *   the Normal one there), split: the first row (0-7) of the mouth's part when only one of them is designed }
  */
 export function composeState(skin, settings, state) {
   const src = skin.data, s = skin.scale, showOuter = settings.model.showOuter;
@@ -90,7 +92,13 @@ export function composeState(skin, settings, state) {
       if (side !== 'front' && HEAD_SIDES[side]) applyPatch(out, src, s, patch, showOuter, layer(id), null, side);
     }
   };
-  applyPatch(out, src, s, P.neutral, showOuter, layer('neutral'));
+  const dE = !!state.designedEyes, dM = !!state.designedMouth;
+  if (dE === dM) applyPatch(out, src, s, P[dE ? 'designed' : 'neutral'], showOuter, layer(dE ? 'designed' : 'neutral'));
+  else {   // one part designed: the Default face on its rows, the Normal face on the other part's
+    const row = Number.isFinite(state.split) ? state.split : 6, designedRow = (c, r) => (r >= row) === dM;
+    applyPatch(out, src, s, P.designed, showOuter, layer('designed'), designedRow);
+    applyPatch(out, src, s, P.neutral, showOuter, layer('neutral'), (c, r) => !designedRow(c, r));
+  }
   sides('neutral');
   // Floating irises: the white of the eye goes under them. Pixel gaze otherwise; a blink on top closes the eye.
   if (state.whites) applyPatch(out, src, s, state.whites, showOuter, layer('neutral'));
@@ -148,6 +156,9 @@ export function facePalette(skin, showOuter) {
 }
 
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+/** The face's skin tone as '#rrggbb' (the designed face's cover colour). */
+export const skinTone = (skin, showOuter) => rgbToHex(...skinOf(faceGrid(skin, showOuter)).skinTone);
 
 /** The face's skin tone: the most common colour in the lower 6 rows. */
 function skinOf(g) {
@@ -248,20 +259,59 @@ export function eyeLayout(skin, showOuter) {
   return { eyes: shapes.map(({ side, rows, cols, iris, colors, slide, lid }) => ({ side, rows, cols, iris, colors, slide, lid })), whites };
 }
 
+/** The mouth: its row and the columns drawn on it (found: was anything drawn there?). */
+function findMouth(g, eyeBottom, isSkin) {
+  // Mouth row: features in the middle columns below the eyes; prefer row 6.
+  let row = 6, best = -Infinity;
+  for (let r = eyeBottom + 1; r <= 7; r++) {
+    const n = [2, 3, 4, 5].filter((c) => !isSkin(g[r][c])).length;
+    const score = n + (r === 6 ? 1.5 : 0);
+    if (n && score > best) { best = score; row = r; }
+  }
+  const cols = [2, 3, 4, 5].filter((c) => !isSkin(g[row][c]));
+  return { row, cols: cols.length >= 2 ? cols : [3, 4], found: cols.length > 0 };
+}
+
+/**
+ * What the designed face (facerig.js) needs to sit on this skin, read like the floating eyes read it:
+ * the skin tone, each eye (its cells, iris, white and eyelid colours), the eyebrow pixels right above
+ * each eye, and the mouth. Rows count from the top of the face, columns from the viewer's left.
+ */
+export function faceFeatures(skin, showOuter) {
+  const g = faceGrid(skin, showOuter);
+  const { eyeCells, eyeBottom, skinTone, isSkin } = findEyes(g);
+  const hex = (rgb) => rgbToHex(...rgb), shaded = hex(skinTone.map((v) => v * 0.82));
+  const eyes = eyeShapes(g, eyeCells).map((e) => {
+    let rows = e.rows, irisColors = e.colors;
+    // A top row of one colour with no white in it is an eyebrow (or lash line) drawn on the eye, not eye:
+    // it becomes the eyebrow, so it can move on its own.
+    const first = e.cols.map((c) => hex(g[rows[0]][c]));
+    if (rows.length > 1 && e.cols.every((c) => !isWhite(g[rows[0]][c])) && new Set(first).size === 1) {
+      rows = rows.slice(1); irisColors = irisColors.slice(1);
+    }
+    const top = rows[0] - 1;
+    const brow = top >= 0 ? e.cols.map((c) => (isSkin(g[top][c]) ? null : hex(g[top][c]))) : [];
+    return {
+      side: e.side, rows, cols: e.cols, iris: e.iris, slide: e.slide,
+      irisColors,
+      white: rows.map((r) => e.cols.map((c) => hex(e.iris.includes(c) ? e.nearestWhite(r, c) : g[r][c]))),
+      // The eyelid is the skin above the eye, unless that is the eyebrow (which now moves on its own).
+      lid: e.cols.map((c, j) => (top >= 0 && !brow[j] ? hex(g[top][c]) : shaded)),
+      brow: brow.some(Boolean) ? { row: top, colors: brow } : null,
+    };
+  });
+  const m = findMouth(g, eyeBottom, isSkin);
+  return {
+    tone: hex(skinTone), eyes,
+    mouth: m.found ? { row: m.row, cols: m.cols, colors: m.cols.map((c) => hex(g[m.row][c])) } : null,
+  };
+}
+
 /** Guess where the eyes and mouth are and make starter expression faces. */
 export function autoPatches(skin, showOuter) {
   const g = faceGrid(skin, showOuter);
   const { eyeCells, eyeBottom, skinTone, isSkin } = findEyes(g);
-
-  // Mouth row: features in the middle columns below the eyes; prefer row 6.
-  let mouthRow = 6, mBest = -Infinity;
-  for (let r = eyeBottom + 1; r <= 7; r++) {
-    const n = [2, 3, 4, 5].filter((c) => !isSkin(g[r][c])).length;
-    const score = n + (r === 6 ? 1.5 : 0);
-    if (n && score > mBest) { mBest = score; mouthRow = r; }
-  }
-  let mouthCols = [2, 3, 4, 5].filter((c) => !isSkin(g[mouthRow][c]));
-  if (mouthCols.length < 2) mouthCols = [3, 4];
+  const { row: mouthRow, cols: mouthCols } = findMouth(g, eyeBottom, isSkin);
   const row2 = mouthRow < 7 ? mouthRow + 1 : mouthRow - 1;
 
   const lid = rgbToHex(...skinTone.map((v) => v * 0.82));

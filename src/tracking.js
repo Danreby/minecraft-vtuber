@@ -486,9 +486,21 @@ export class FaceTracker {
       // Each eye alone, for one-eye tracking (accessibility): iris offsets and look up/down.
       gazeL: irises?.L ?? null, gazeR: irises?.R ?? null,
       gazeYL: (bs.eyeLookDownLeft ?? 0) - (bs.eyeLookUpLeft ?? 0), gazeYR: (bs.eyeLookDownRight ?? 0) - (bs.eyeLookUpRight ?? 0),
+      // For the designed face (facerig.js): eyebrows (+ raised) and smile (+) / frown (-), the subject's own sides.
+      ...expressionValues(bs),
     };
     this.lastSeen = now;
   }
+}
+
+/** Eyebrows (+ raised, - lowered, subject's own sides) and smile (+) / frown (-) from the face blendshapes. */
+export function expressionValues(bs) {
+  const b = (k) => bs?.[k] ?? 0;
+  return {
+    browL: (b('browInnerUp') + b('browOuterUpLeft')) / 2 - b('browDownLeft'),
+    browR: (b('browInnerUp') + b('browOuterUpRight')) / 2 - b('browDownRight'),
+    smile: (b('mouthSmileLeft') + b('mouthSmileRight') - b('mouthFrownLeft') - b('mouthFrownRight')) / 2,
+  };
 }
 
 /**
@@ -499,7 +511,8 @@ export function eyeValues(v, eye) {
   if (!v || (eye !== 'left' && eye !== 'right')) return v;
   const e = eye === 'left' ? 'L' : 'R';
   // ?? : a calibration saved before one-eye tracking only has the two-eye values.
-  return { ...v, blinkL: v[`blink${e}`], blinkR: v[`blink${e}`], gaze: v[`gaze${e}`] ?? v.gaze, gazeY: v[`gazeY${e}`] ?? v.gazeY };
+  return { ...v, blinkL: v[`blink${e}`], blinkR: v[`blink${e}`], gaze: v[`gaze${e}`] ?? v.gaze, gazeY: v[`gazeY${e}`] ?? v.gazeY,
+    ...(v[`brow${e}`] !== undefined ? { browL: v[`brow${e}`], browR: v[`brow${e}`] } : {}) };
 }
 
 /** Turns raw tracker output into a smoothed avatar pose. */
@@ -513,10 +526,12 @@ const PREDICT_MAX_RAD = 0.25;    // never aim further ahead than this
 const OCCLUSION_ROLLBACK_MS = 200;   // a hand is noticed this late at most: hold the pose from before
 const BRIDGE_MAX_S = 0.1;        // carry the head along its speed for at most this long after a sample
 const SPRING = 2;                // easing spring stiffness relative to the old easing rate
+const EXPR_GAIN = { brow: 2.5, smile: 2 };   // a clear expression, over the calibrated face, reaches about 1
+const EXPR_RATE = 18;            // 1/s: how fast the drawn eyebrows and smile follow (a soft follow, no lag you notice)
 
 export class PoseFilter {
   constructor() {
-    this.pose = { headYaw: 0, headPitch: 0, headRoll: 0, lean: 0, blinkL: false, blinkR: false, mouthLevel: 0, talk: 0, gaze: 0, gazeX: 0, gazeY: 0, lidL: 0, lidR: 0, eyesTracked: false, t: 0, lost: false };
+    this.pose = { headYaw: 0, headPitch: 0, headRoll: 0, lean: 0, blinkL: false, blinkR: false, mouthLevel: 0, talk: 0, gaze: 0, gazeX: 0, gazeY: 0, lidL: 0, lidR: 0, eyesTracked: false, browL: 0, browR: 0, smile: 0, t: 0, lost: false };
     this.reset();
   }
 
@@ -597,6 +612,18 @@ export class PoseFilter {
       }
     }
     const good = raw && !this.rejected && !occluded && this.measured ? this.measured : null;
+    // Eyebrows and smile for the designed face, relative to the calibrated face; back to rest without a face.
+    {
+      const n = eyeValues(tr.neutral, eye) || {}, c = (v) => Math.max(-1, Math.min(1, Number.isFinite(v) ? v : 0));
+      let browL = 0, browR = 0, smile = 0;
+      if (good) {
+        browL = c((good.browL - (n.browL || 0)) * EXPR_GAIN.brow); browR = c((good.browR - (n.browR || 0)) * EXPR_GAIN.brow);
+        smile = c((good.smile - (n.smile || 0)) * EXPR_GAIN.smile);
+        if (tr.mirror) [browL, browR] = [browR, browL];
+      }
+      const k = 1 - Math.exp(-Math.max(0, dt) * EXPR_RATE);
+      p.browL += (browL - p.browL) * k; p.browR += (browR - p.browR) * k; p.smile += (smile - p.smile) * k;
+    }
 
     let target, returning = false;
     if (good) {
