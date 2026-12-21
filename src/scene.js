@@ -8,6 +8,17 @@ export const CAMERA_PRESETS = {
   full:  { pos: [0, 18, 100], target: [0, 16, 0] },
 };
 
+// One overlay link per Streamlabs scene: /overlay?cam=head&turn=left frames the model by itself, whatever
+// the app's own camera is doing. turn: the side of the picture it faces, for a model in a corner.
+const TURN = { left: 28, right: -28 };   // degrees the camera goes around it
+/** The fixed view an overlay link asks for, or null to follow the app's camera. */
+export function linkView(search) {
+  const q = new URLSearchParams(search), preset = Object.hasOwn(CAMERA_PRESETS, q.get('cam') ?? '') ? CAMERA_PRESETS[q.get('cam')] : null;
+  if (!preset) return null;
+  const { pos: [x, y, z], target } = preset, a = (TURN[q.get('turn')] || 0) * Math.PI / 180;
+  return { pos: [x * Math.cos(a) + z * Math.sin(a), y, z * Math.cos(a) - x * Math.sin(a)], target: [...target] };
+}
+
 // Camera follow: the camera's place is stored relative to the head as if it faced forward, then turned with it.
 /** The head's turn: yaw and pitch in the head's rotation order (model.js), without roll or the talking nod. */
 export const headTurn = (pose) => new THREE.Quaternion().setFromEuler(new THREE.Euler(pose.headPitch || 0, pose.headYaw || 0, 0, 'YXZ'));

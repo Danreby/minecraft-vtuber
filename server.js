@@ -14,6 +14,7 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const { WebSocketServer } = require('ws');
+const { createStreamlabs } = require('./streamlabs.js');
 
 const DEFAULT_PORT = 8417;
 const ROOT = __dirname;
@@ -217,8 +218,9 @@ function publicFile(urlPath) {
 /**
  * Start the server. Resolves once it is listening; rejects with the listen error
  * (e.g. err.code === 'EADDRINUSE') if it can't.
+ * streamlabs: options for createStreamlabs (secret: how the desktop app encrypts the token).
  */
-function start({ port = DEFAULT_PORT, dataDir = path.join(ROOT, 'data'), host = '127.0.0.1', quiet = false, capeGet } = {}) {
+function start({ port = DEFAULT_PORT, dataDir = path.join(ROOT, 'data'), host = '127.0.0.1', quiet = false, capeGet, streamlabs = {} } = {}) {
   fs.mkdirSync(dataDir, { recursive: true });
   const STATE_FILE = path.join(dataDir, 'state.json');
   const BG_FILE = path.join(dataDir, 'background.bin');
@@ -235,6 +237,32 @@ function start({ port = DEFAULT_PORT, dataDir = path.join(ROOT, 'data'), host = 
   }
   function overlayCount() { let n = 0; for (const c of wss.clients) if (c.role === 'overlay') n++; return n; }
   function announceOverlays() { broadcast({ type: 'overlays', count: overlayCount() }, null, 'control'); }
+
+  // ---- Streamlabs alerts: the control page reacts to them, and overlays see the result as poses
+  const alerts = createStreamlabs({
+    ...streamlabs,
+    dataDir,
+    onStatus: (status) => broadcast({ type: 'streamlabs', status }, null, 'control'),
+    onAlert: (alert) => broadcast({ type: 'alert', alert }, null, 'control'),
+  });
+
+  function handleStreamlabs(req, res) {
+    if (req.method === 'GET') return send(res, 200, JSON.stringify({ status: alerts.status() }), 'application/json');
+    const save = (token) => {
+      let ok;
+      try { ok = alerts.setToken(token); } catch { return send(res, 500, 'Could not save the token'); }
+      send(res, ok ? 204 : 400);
+    };
+    if (req.method === 'DELETE') return save(null);
+    if (req.method !== 'PUT') return send(res, 405, 'Method not allowed');
+    let body = '';
+    req.on('data', (c) => { body += c; if (body.length > 8000) { send(res, 413, 'Too large'); req.destroy(); } });
+    req.on('end', () => {
+      let token;
+      try { token = JSON.parse(body).token; } catch { /* refused by save */ }
+      save(typeof token === 'string' ? token : '');
+    });
+  }
 
   // ---- Shared background image/video (raw bytes + content type) ---------------
   function handleBackground(req, res) {
@@ -286,6 +314,7 @@ function start({ port = DEFAULT_PORT, dataDir = path.join(ROOT, 'data'), host = 
       if (req.method !== 'GET') return send(res, 405);
       return serveFile(res, STATE_FILE, 'application/json');
     }
+    if (urlPath === '/api/streamlabs') return handleStreamlabs(req, res);
     if (urlPath === '/api/background') return handleBackground(req, res);
     if (urlPath === '/api/capes') {
       capes.capeCatalog().then((list) => send(res, 200, JSON.stringify(list), 'application/json'))
@@ -310,8 +339,10 @@ function start({ port = DEFAULT_PORT, dataDir = path.join(ROOT, 'data'), host = 
   // ws re-emits the HTTP server's errors (e.g. EADDRINUSE); start() reports those itself.
   wss.on('error', () => {});
 
+  let lastId = 0;
   wss.on('connection', (ws) => {
     ws.role = 'unknown';
+    ws.id = ++lastId;
     ws.on('message', (raw) => {
       let msg;
       try { msg = JSON.parse(raw); } catch { return; }
@@ -319,6 +350,10 @@ function start({ port = DEFAULT_PORT, dataDir = path.join(ROOT, 'data'), host = 
         case 'hello':
           ws.role = msg.role === 'overlay' ? 'overlay' : 'control';
           announceOverlays();
+          if (ws.role === 'control') ws.send(JSON.stringify({ type: 'streamlabs', status: alerts.status() }));
+          break;
+        case 'overlay-status':  // how an overlay is doing, for the Início screen
+          if (ws.role === 'overlay') broadcast({ type: 'overlay-status', id: ws.id, fps: Math.round(Number(msg.fps)) || 0, live: typeof msg.live === 'boolean' ? msg.live : null }, null, 'control');
           break;
         case 'state':           // full settings + skin from the control page: save and pass on
           if (ws.role !== 'control' || !msg.state) return;
@@ -342,6 +377,7 @@ function start({ port = DEFAULT_PORT, dataDir = path.join(ROOT, 'data'), host = 
     server.listen(port, host, () => {
       server.off('error', onError);
       actualPort = server.address().port;
+      alerts.connect();
       if (!quiet) {
         console.log(`\n  Minecraft VTuber running`);
         console.log(`    Control page (open in Chrome/Edge):  http://localhost:${actualPort}`);
@@ -352,6 +388,7 @@ function start({ port = DEFAULT_PORT, dataDir = path.join(ROOT, 'data'), host = 
         server,
         port: actualPort,
         close: () => new Promise((done) => {
+          alerts.close();
           for (const c of wss.clients) c.terminate();
           wss.close();
           server.close(() => done());

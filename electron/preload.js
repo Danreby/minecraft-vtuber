@@ -4,6 +4,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('desktop', {
   isApp: true,
-  copyOverlayUrl: () => ipcRenderer.invoke('copy-overlay-url'),
+  copyOverlayUrl: (url) => ipcRenderer.invoke('copy-overlay-url', url),
+  setHotkeys: (list) => ipcRenderer.invoke('set-hotkeys', list),
+  onHotkey: (cb) => ipcRenderer.on('hotkey', (_e, id) => cb(id)),
   onRenderMode: (cb) => ipcRenderer.on('render-mode', (_e, mode) => cb(mode)),
 });

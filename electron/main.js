@@ -1,8 +1,8 @@
 // Desktop app: runs the local server in-process and shows the control page in its own
 // window, which keeps tracking at full speed when a fullscreen game covers it.
 // The OBS / Streamlabs overlay stays at http://localhost:8417/overlay.
-const { app, BrowserWindow, Tray, Menu, dialog, clipboard, session, shell, nativeImage } = require('electron');
-const { sameOrigin, isOutputWindow } = require('./urls.js');
+const { app, BrowserWindow, Tray, Menu, dialog, clipboard, session, shell, nativeImage, globalShortcut, safeStorage } = require('electron');
+const { sameOrigin, isOutputWindow, isOverlay } = require('./urls.js');
 const path = require('path');
 const fs = require('fs');
 const { start } = require('../server.js');
@@ -34,9 +34,15 @@ function readPrefs() { try { return JSON.parse(fs.readFileSync(prefsFile(), 'utf
 function writePrefs(p) { try { fs.writeFileSync(prefsFile(), JSON.stringify({ ...readPrefs(), ...p })); } catch (e) { console.warn(e); } }
 
 async function main() {
-  const dataDir = app.isPackaged ? path.join(app.getPath('userData'), 'data') : path.join(__dirname, '..', 'data');
+  // Tests get a profile of their own and must never touch the data you use while developing.
+  const dataDir = app.isPackaged || TEST ? path.join(app.getPath('userData'), 'data') : path.join(__dirname, '..', 'data');
   try {
-    server = await start({ port: PORT, dataDir, quiet: true });
+    // The Streamlabs token is kept with Windows' own encryption, readable only by this Windows user.
+    const secret = safeStorage.isEncryptionAvailable() ? {
+      encrypt: (s) => safeStorage.encryptString(s).toString('base64'),
+      decrypt: (s) => safeStorage.decryptString(Buffer.from(s, 'base64')),
+    } : null;
+    server = await start({ port: PORT, dataDir, quiet: true, streamlabs: { secret, url: TEST ? process.env.MCVT_STREAMLABS_URL : undefined } });
   } catch (err) {
     if (!TEST) {
       dialog.showErrorBox('Minecraft VTuber', err.code === 'EADDRINUSE'
@@ -160,7 +166,17 @@ function quit() {
 
 app.on('before-quit', () => { quitting = true; });
 app.on('window-all-closed', () => { if (TEST) app.quit(); });   // otherwise it lives on in the tray
-app.on('will-quit', () => { server?.close(); });
+app.on('will-quit', () => { globalShortcut.unregisterAll(); server?.close(); });
 
 // IPC from the preload.
-require('electron').ipcMain.handle('copy-overlay-url', () => clipboard.writeText(OVERLAY_URL));
+const { ipcMain } = require('electron');
+ipcMain.handle('copy-overlay-url', (_e, url) => clipboard.writeText(isOverlay(url, ORIGIN) ? url : OVERLAY_URL));
+// Shortcuts that work while a game has focus: [[key, id], ...] become Ctrl+Alt+key. Returns the keys Windows refused.
+ipcMain.handle('set-hotkeys', (e, list) => {
+  if (!win || e.sender !== win.webContents || !Array.isArray(list)) return [];
+  globalShortcut.unregisterAll();
+  return list.slice(0, 40).filter(([key, id]) => {
+    if (!/^[a-z0-9=-]$/.test(key)) return true;
+    try { return !globalShortcut.register(`Control+Alt+${key.toUpperCase()}`, () => win?.webContents.send('hotkey', String(id))); } catch { return true; }
+  }).map(([key]) => String(key));
+});

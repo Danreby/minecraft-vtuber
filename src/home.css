@@ -47,7 +47,7 @@
 .home-inline > input { flex: 1; min-width: 0; }
 .home-note { margin: 0; color: var(--text-3); font-size: 11.5px; }
 
-#home button, #home select, #home input[type="text"] {
+#home button, #home select, #home input:is([type="text"], [type="password"]) {
   font: inherit; font-size: 12.5px; color: var(--text);
   height: 30px; border-radius: 6px; border: 1px solid var(--line);
 }
@@ -56,7 +56,7 @@
 #home button.primary { background: var(--teal-deep); border-color: var(--teal); color: #e9fffa; }
 #home button.primary:hover:not(:disabled) { background: #26715f; }
 #home button:disabled { opacity: .45; cursor: not-allowed; }
-#home select, #home input[type="text"] { background: var(--field); padding: 0 8px; width: 100%; box-sizing: border-box; }
+#home select, #home input:is([type="text"], [type="password"]) { background: var(--field); padding: 0 8px; width: 100%; box-sizing: border-box; }
 #home input[type="text"]::placeholder { color: #6f768a; }
 #home input[readonly] { color: var(--amber); font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
 #home input[type="range"] { width: 100%; margin: 2px 0 0; accent-color: var(--teal); }
@@ -144,6 +144,30 @@ body.overlay-mode #home { display: none !important; }
 .home-slider label output { color: var(--text-3); font-variant-numeric: tabular-nums; font-size: 11px; }
 #home input[type="range"]:disabled { opacity: .4; }
 @media (prefers-reduced-motion: reduce) { .home-adjust > summary::after { transition: none; } }
+
+/* ---- Streamlabs and alerts */
+#home [hidden] { display: none; }
+.home-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.home-pair > * { min-width: 0; }
+#home a { color: var(--teal); text-underline-offset: 3px; }
+.home-alerts { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px 8px; align-items: center; font-size: 12px; color: var(--text-2); }
+
+/* The model's speech bubble, over the picture on the overlay and in the app. */
+@font-face { font-family: Monocraft; src: url(/src/fonts/Monocraft.ttf); font-display: swap; }
+#bubble {
+  position: fixed; z-index: 1; left: 0; top: 0; box-sizing: border-box;
+  max-width: min(46vw, 15em); padding: .55em .8em .6em;
+  font: clamp(13px, 3.1vmin, 44px)/1.3 Monocraft, Consolas, monospace; text-wrap: balance; overflow-wrap: anywhere;
+  color: #1d2230; background: #fff; border: .14em solid #1d2230;
+  opacity: 0; transform: translateY(.5em) scale(.92); transform-origin: 0 100%; pointer-events: none;
+  transition: opacity .18s, transform .28s cubic-bezier(.2, 1.3, .4, 1);
+}
+#bubble.show { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) { #bubble { transform: none; transition: opacity .18s; } }
+/* The tail: two blocks stepping down towards the head. */
+#bubble::before, #bubble::after { content: ''; position: absolute; left: .6em; top: 100%; background: #fff; border: .14em solid #1d2230; border-top: 0; }
+#bubble::before { width: .8em; height: .35em; margin-left: 0; }
+#bubble::after { width: .3em; height: .7em; }
 
 /* ---- Poses */
 .home-poses { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }

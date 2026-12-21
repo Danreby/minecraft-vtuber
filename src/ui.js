@@ -167,11 +167,11 @@ export function buildGui(app) {
     const p = POSES[i], key = s.poses.keys[p.id];
     c.name(`${app.poses.active === p.id ? 'Stop: ' : ''}${p.label}${key ? `  [${key.toUpperCase()}]` : ''}`);
   });
-  const fKeys = fPoses.addFolder('Change keys (H and C are taken)');
+  const fKeys = fPoses.addFolder('Change keys (H, B and C are taken)');
   for (const p of POSES) {
     const ctrl = fKeys.add(s.poses.keys, p.id).name(p.label).onFinishChange((v) => {
       let k = String(v ?? '').trim().slice(-1).toLowerCase();
-      if (k === 'h' || k === 'c') { app.toast(`${k.toUpperCase()} is already used (H hides the panel, C calibrates)`, true); k = ''; }
+      if (k === 'h' || k === 'b' || k === 'c') { app.toast(`${k.toUpperCase()} is already used (H hides the panel, B is "Já volto", C calibrates)`, true); k = ''; }
       s.poses.keys[p.id] = k;
       ctrl.updateDisplay(); app.updatePoseButtons(); save();
     });
