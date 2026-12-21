@@ -85,6 +85,7 @@ export function packPose(p, t) {
     hands: p.hands && { left: { closed: !!p.hands.left.closed, seen: !!p.hands.left.seen }, right: { closed: !!p.hands.right.closed, seen: !!p.hands.right.seen } },
     legs: p.legs && { left: leg(p.legs.left), right: leg(p.legs.right) },
     torso: torso(p.torso),
+    bubble: p.bubble || undefined,
     body: p.body && { x: +p.body.x.toFixed(3), y: +p.body.y.toFixed(3), yaw: p.body.yaw, pitch: p.body.pitch, q: p.body.q.toArray() },
   };
 }

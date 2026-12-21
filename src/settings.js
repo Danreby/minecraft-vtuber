@@ -120,6 +120,17 @@ export const DEFAULTS = () => ({
     textSize: 1,             // settings panel zoom (text and controls together), 0.8 .. 2
     oneEye: '',              // '' both eyes | 'left' | 'right': your only eye. It alone drives blinks and gaze for both avatar eyes.
   },
+  // Reactions to Streamlabs alerts and the "Já volto" nap. The Streamlabs token is not here: these
+  // settings are exported and sent to overlays (see streamlabs.js).
+  stream: {
+    reactions: true,         // react to alerts once Streamlabs is connected
+    poses: { follow: 'wave', sub: 'cheer', donation: 'heart', bits: 'clap', raid: 'dance' },   // alert -> pose id ('' = none)
+    bubble: true,            // thank them in a speech bubble
+    seconds: 5,              // how long each reaction lasts
+    awayText: 'Já volto!',   // the bubble while asleep ('' = none)
+    awayAfter: 0,            // seconds without a face before it falls asleep by itself, 0 = never
+    globalKeys: false,       // desktop app: Ctrl+Alt+key works while a game has focus
+  },
   obs: {
     transparent: true,       // OBS overlay ignores the background and shows only the model
   },
@@ -235,6 +246,19 @@ export function cleanItems(items) {
   };
 }
 
+/** Stream settings from a file or an older version: unknown poses and out-of-range numbers go back to normal. */
+function cleanStream(st) {
+  const d = DEFAULTS().stream, ids = new Set(['', ...POSES.map((p) => p.id)]);
+  const range = (v, lo, hi, def) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : def);
+  return {
+    ...st,
+    poses: Object.fromEntries(Object.entries(d.poses).map(([kind, def]) => [kind, ids.has(st.poses?.[kind]) ? st.poses[kind] : def])),
+    seconds: range(st.seconds, 2, 15, d.seconds),
+    awayAfter: range(st.awayAfter, 0, 600, d.awayAfter),
+    awayText: typeof st.awayText === 'string' ? st.awayText.slice(0, 60) : d.awayText,
+  };
+}
+
 /** Remove a user PNG and every reference to it. */
 export function removeCustom(items, id) {
   const { [id]: _, ...adjust } = items.adjust;
@@ -274,6 +298,7 @@ function upgradeRig(s, saved) {
 const withCleanItems = (s, saved) => {
   upgradeRig(s, saved);
   s.items = cleanItems(s.items);
+  s.stream = cleanStream(s.stream && typeof s.stream === 'object' ? s.stream : {});
   // The processor goes straight to MediaPipe: anything unknown means "auto", measured again.
   if (!['auto', 'GPU', 'CPU'].includes(s.perf.delegate)) s.perf.delegate = 'auto';
   if (!['GPU', 'CPU'].includes(s.perf.autoDelegate)) s.perf.autoDelegate = null;

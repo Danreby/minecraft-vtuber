@@ -217,6 +217,18 @@ export const POSES = [
     } },
 ];
 
+/** "Já volto": asleep on its feet until you are back. Not one of the listed poses: it has its own button. */
+export const AWAY = { id: 'away', short: 'Away', label: 'Away', still: 1,
+  at(t) {
+    // Slow breaths; the head sinks, and every so often it starts and sinks again.
+    const breath = sin(t, 0.22), start = hold(mod(t, 9), 8.2, 8.35, 8.5, 9);
+    return {
+      body: { y: -0.5 + 0.12 * breath, pitch: 0.09 + 0.02 * breath },
+      head: { pitch: 0.42 * ramp(t, 0.2, 1.6) + 0.04 * breath - 0.2 * start, roll: 0.12 * ramp(t, 0.4, 2) },
+      lids: 1, mouth: 0,
+    };
+  } };
+
 // ---- From hand and foot targets to joints
 const DOWN = V(0, -1, 0), X_AXIS = V(1, 0, 0);
 const ARM = 10, SHOULDER = { right: V(-6, 10, 0), left: V(6, 10, 0) };
@@ -341,9 +353,14 @@ export class PosePlayer {
 
   /** Turn a pose on, or off if it's already on. Returns the pose that's now on (or null). */
   toggle(id) {
-    const def = POSES.find((p) => p.id === id);
-    this.active = def && this.active !== id ? id : null;
-    if (this.active) { this.def = def; this.t = 0; }
+    return this.set(this.active === id ? null : id);
+  }
+
+  /** Play this pose from its start, or let go of the current one (null). Returns the pose that's now on. */
+  set(id) {
+    const def = id === AWAY.id ? AWAY : POSES.find((p) => p.id === id);
+    this.active = def ? id : null;
+    if (def) { this.def = def; this.t = 0; }
     return this.active;
   }
 

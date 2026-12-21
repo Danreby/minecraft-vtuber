@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Stage, CAMERA_PRESETS, headTurn, anchorView, placeView } from './scene.js';
+import { Stage, CAMERA_PRESETS, linkView, headTurn, anchorView, placeView } from './scene.js';
 import { Avatar } from './model.js';
 import { BodyPacer } from './body-pacer.js';
 import { handOverFace, OcclusionGate } from './occlusion.js';
@@ -22,7 +22,10 @@ import { isDefaultRig, rigEdits } from './facerig.js';
 import { fitRig } from './face-fit.js';
 import { drawOverlay, drawBody } from './overlay.js';
 import { ArmFilter } from './arms.js';
-import { PosePlayer, POSES } from './poses.js';
+import { PosePlayer, POSES, AWAY } from './poses.js';
+import { Reactions } from './reactions.js';
+import { AwayWatch } from './away.js';
+import { SpeechBubble } from './bubble.js';
 import { Background, loadBackgroundFile, saveBackgroundFile } from './background.js';
 import { fetchState, fetchBackground, uploadBackground, deleteBackground, Link, packPose } from './sync.js';
 import { capeFromFile, capeFromHash, capeFromDataURL, storeCape, storedCape } from './cape.js';
@@ -65,6 +68,12 @@ class App {
     this.filter = new PoseFilter();
     this.armFilter = new ArmFilter();
     this.poses = new PosePlayer();   // preset poses (keys 1-9, 0, -, =), blended over tracking
+    this.reactions = new Reactions(this.poses);   // to Streamlabs alerts
+    this.awayWatch = new AwayWatch();
+    this.bubble = new SpeechBubble();
+    this.streamlabs = 'off';             // alerts connection: off | connecting | on | bad-token
+    this.overlayStats = new Map();       // overlay id -> { fps, live, at }
+    this.fixedView = OVERLAY ? linkView(location.search) : null;   // this link's own camera
     this.bodyPacer = new BodyPacer();
     this.occlusion = new OcclusionGate();
     this.legFilter = new LegFilter();
@@ -99,7 +108,7 @@ class App {
     await this.applyItems();
     this.applyLighting();
     this.applyScene();
-    this.stage.setCamera(this.settings.scene.camera || CAMERA_PRESETS.upper);
+    this.stage.setCamera(this.fixedView || this.settings.scene.camera || CAMERA_PRESETS.upper);
 
     this.link = new Link(OVERLAY ? 'overlay' : 'control', (m) => this.onLink(m));
     this.last = this.lastRender = this.lastPoseSent = performance.now();
@@ -111,6 +120,7 @@ class App {
       window.__perf.push(performance.now() - t0);
       if (window.__perf.length > 600) window.__perf.shift();
     } : () => this.frame());
+    if (OVERLAY) this.reportOverlay();
     if (OVERLAY) return;   // the overlay only draws what the control page sends
 
     this.stage.controls.addEventListener('start', () => {   // dragging the camera takes it back from follow mode
@@ -127,6 +137,8 @@ class App {
     this.home = buildHome(this);
     this.showAdvanced(false);   // the home screen covers the basics; everything else is behind "Avançado"
     this.setupInput();
+    this.syncHotkeys();
+    window.desktop?.onHotkey?.((id) => this.hotkey(id));
     this.setupBackgroundTicks();
     // Desktop app: it says when the window is minimised, in the tray or behind a game.
     window.desktop?.onRenderMode?.((m) => this.setRenderMode(m));
@@ -150,7 +162,10 @@ class App {
     if (!this.overlay) {
       if (m.type === 'open') this.pushState(true);              // (re)connected: make sure the server is current
       if (m.type === 'overlays') { this.overlays = m.count; this.obsStatus?.(); this.home?.refresh(); }
-      if (m.type === 'closed') { this.overlays = 0; this.obsStatus?.(); this.home?.refresh(); }
+      if (m.type === 'closed') { this.overlays = 0; this.overlayStats.clear(); this.obsStatus?.(); this.home?.refresh(); }
+      if (m.type === 'streamlabs') { this.streamlabs = m.status; this.home?.refresh(); }
+      if (m.type === 'alert') this.reactions.push(m.alert, this.settings);
+      if (m.type === 'overlay-status') this.overlayStats.set(m.id, { fps: m.fps, live: m.live, at: performance.now() });
       return;
     }
     switch (m.type) {
@@ -160,9 +175,35 @@ class App {
         break;
       case 'state': this.queue(() => this.applyRemoteState(m.state)); break;
       case 'background': this.queue(() => this.refreshRemoteBackground()); break;
-      case 'camera': this.stage.setCamera(m.camera); break;
+      case 'camera': if (!this.fixedView) this.stage.setCamera(m.camera); break;
       case 'pose': this.remotePose = m; this.poseBuffer.push(m, performance.now()); break;
     }
+  }
+  /** Overlay: tell the app every 2 s how fast this is drawing and whether the stream is on (null: it can't tell). */
+  reportOverlay() {
+    let live = null;
+    // window.obsstudio is there in OBS and Streamlabs' browser sources.
+    window.obsstudio?.getStatus?.((s) => { if (typeof s?.streaming === 'boolean') live = s.streaming; });
+    window.addEventListener('obsStreamingStarted', () => { live = true; });
+    window.addEventListener('obsStreamingStopped', () => { live = false; });
+    let last = performance.now();
+    this.drawn = 0;
+    setInterval(() => {
+      const now = performance.now();
+      this.link.send({ type: 'overlay-status', fps: this.drawn * 1000 / (now - last), live });
+      this.drawn = 0; last = now;
+    }, 2000);
+  }
+  /** Control page: what the overlays last said. { fps: the fastest one's, live }. */
+  overlayReport() {
+    const now = performance.now();
+    let fps = 0, live = null;
+    for (const [id, s] of this.overlayStats) {
+      if (now - s.at > 6000) { this.overlayStats.delete(id); continue; }
+      fps = Math.max(fps, s.fps);
+      if (s.live !== null) live = live || s.live;
+    }
+    return { fps, live };
   }
   queue(fn) { this._q = (this._q || Promise.resolve()).then(fn).catch((e) => console.warn(e)); }
 
@@ -184,7 +225,7 @@ class App {
     if (rebuild) this.rebuildModel(); else { this.avatar.settings = next; if (capeChanged) this.avatar.setCape(this.cape); }
     await this.applyItems();
     this.applyLighting(); this.applyScene(); this.applyPerf();
-    if (camChanged && next.scene.camera) this.stage.setCamera(next.scene.camera);
+    if (camChanged && next.scene.camera && !this.fixedView) this.stage.setCamera(next.scene.camera);
   }
 
   async refreshRemoteBackground() {
@@ -201,15 +242,15 @@ class App {
     if (now) go(); else this._pushT = setTimeout(go, 250);
   }
 
-  /** The OBS overlay URL, and copying it. */
+  /** The OBS overlay URL, and copying it (or one with its own camera, see linkView). */
   get overlayUrl() { return `${location.origin}/overlay`; }
-  async copyOverlayUrl() {
+  async copyOverlayUrl(url = this.overlayUrl) {
     try {
-      if (window.desktop?.copyOverlayUrl) await window.desktop.copyOverlayUrl();
-      else await navigator.clipboard.writeText(this.overlayUrl);
-      this.toast(`Link copiado: ${this.overlayUrl}. No Streamlabs, adicione uma fonte Navegador e cole.`);
+      if (window.desktop?.copyOverlayUrl) await window.desktop.copyOverlayUrl(url);
+      else await navigator.clipboard.writeText(url);
+      this.toast(`Link copiado: ${url}. No Streamlabs, adicione uma fonte Navegador e cole.`);
     }
-    catch { prompt('Copie este link para uma fonte Navegador do Streamlabs/OBS:', this.overlayUrl); }
+    catch { prompt('Copie este link para uma fonte Navegador do Streamlabs/OBS:', url); }
   }
 
   /**
@@ -278,9 +319,13 @@ class App {
     }
     this.updateMouth(pose, now, dt);
     pose = this.autoBlink(pose, now);
+    this.reactions.update(now, this.settings);
+    const nap = this.awayWatch.update(now, { tracking: this.tracker.running, seen: !!this.tracker.raw, away: this.away, after: this.settings.stream.awayAfter });
+    if (nap) this.setAway(nap === 'sleep');
     pose = this.poses.apply(pose, this.settings, dt);
     if (this.shownPose !== this.poses.active) this.poseChanged();   // some poses end by themselves
-    if (this.settings.audio.mouthOff) pose = { ...pose, mouthLevel: 0, talk: 0 };   // poses can open it too
+    const asleep = this.poses.active === AWAY.id;
+    if (this.settings.audio.mouthOff || asleep) pose = { ...pose, mouthLevel: 0, talk: 0 };   // poses can open it too
     const forced = this.editor.previewState();
     if (forced) pose = { ...pose, blinkR: forced.eyeR, blinkL: forced.eyeL, mouthLevel: forced.mouth, gaze: forced.gaze || 0, talk: 0 };
     pose = this.studio.apply(pose);   // the Face designer's test sliders, while it is open
@@ -294,6 +339,7 @@ class App {
       if (f && now < f.until) pose.hands[side] = { closed: f.closed, seen: true };
       this.rig.setHand(side, pose.hands[side].closed);
     }
+    pose.bubble = this.reactions.text(this.settings) || (asleep ? this.settings.stream.awayText : '');
     // Stream the pose to OBS overlays (at most ~60 times a second).
     if (this.overlays && now - this.lastPoseSent > 15) { this.lastPoseSent = now; this.link.send(packPose(pose, now)); }
     this.followCamera(pose);
@@ -316,6 +362,7 @@ class App {
     }
     this.avatar.update(pose, this.settings);
     this.avatar.updateNametag(this.stage.camera, this.settings);
+    this.bubble.update(pose.bubble, this.avatar.groups.head, this.stage.camera);
     this.stage.render();
     this.studio.draw();   // the Face designer's preview, while it is open
     // Main-thread cost of a drawn frame (tracking poll + filters + model + render calls), smoothed.
@@ -337,6 +384,7 @@ class App {
     });
     p.t += dt;
     if (r) {
+      p.bubble = r.bubble;
       for (const k of ['headYaw', 'headPitch', 'headRoll', 'lean', 'blinkL', 'blinkR', 'mouthLevel', 'gaze', 'gazeX', 'gazeY', 'lidL', 'lidR', 'eyesTracked', 'browL', 'browR', 'browTiltL', 'browTiltR', 'smile', 'talk']) p[k] = r[k] ?? 0;
       this.rig.setHand('left', !!r.hands?.left.closed);
       this.rig.setHand('right', !!r.hands?.right.closed);
@@ -358,7 +406,9 @@ class App {
     this.followCamera(p);
     this.avatar.update(p, this.settings);
     this.avatar.updateNametag(this.stage.camera, this.settings);
+    this.bubble.update(p.bubble || '', this.avatar.groups.head, this.stage.camera);
     this.stage.render();
+    this.drawn++;
   }
 
   countFps(now) {
@@ -565,7 +615,7 @@ class App {
   /** Camera follow: keep the camera's place relative to the head, so it turns as you turn. */
   followCamera(pose) {
     const sc = this.settings.scene, v = sc.followView;
-    if (!sc.follow || !v) return;
+    if (!sc.follow || !v || this.fixedView) return;
     const { pivot, q } = this.headFrame(pose);
     placeView(v, pivot, q, this.stage.camera.position, this.stage.controls.target);
   }
@@ -582,8 +632,39 @@ class App {
 
   /** Preset poses: a key or the panel button turns one on; again (or another pose) turns it off. */
   togglePose(id) {
+    this.reactions.release();
     this.poses.toggle(id);
     this.poseChanged();
+  }
+
+  /** "Já volto": asleep now, or as soon as the reaction on screen ends. */
+  get away() { return this.poses.active === AWAY.id || (!!this.reactions.now?.pose && this.reactions.now.before === AWAY.id); }
+  setAway(on) {
+    const r = this.reactions.now;
+    if (r?.pose) r.before = on ? AWAY.id : null;   // let the reaction finish
+    else this.poses.set(on ? AWAY.id : null);
+    this.poseChanged();
+  }
+
+  /** Something asked for by keyboard: a pose id, 'away' or 'calibrate'. */
+  hotkey(id) {
+    if (id === 'calibrate') this.calibrate();
+    else if (id === AWAY.id) this.setAway(!this.away);
+    else if (POSES.some((p) => p.id === id)) this.togglePose(id);
+  }
+
+  /** Desktop app: Ctrl+Alt+key for every pose key, B and C, also while a game has focus. */
+  syncHotkeys() {
+    if (!window.desktop?.setHotkeys) return;
+    const { globalKeys } = this.settings.stream, poses = this.settings.poses.keys;
+    const keys = { c: 'calibrate', b: AWAY.id };
+    for (const p of POSES) if (poses[p.id]) keys[poses[p.id]] = p.id;
+    const want = globalKeys ? Object.entries(keys) : [], sig = JSON.stringify(want);
+    if (sig === this._hotkeys) return;
+    this._hotkeys = sig;
+    window.desktop.setHotkeys(want).then((failed) => {
+      if (failed.length) this.toast(`Outro programa já usa, ou o Windows não aceita: ${failed.map((k) => `Ctrl+Alt+${k.toUpperCase()}`).join(', ')}`, true);
+    }).catch((e) => console.warn(e));
   }
 
   /** Show on the buttons which pose is on. */
@@ -608,6 +689,7 @@ class App {
     if (this.overlay) return;
     saveSettings(this.settings);
     this.pushState();
+    this.syncHotkeys();
     $('preview').classList.toggle('mirror', this.settings.tracking.mirror);
   }
 
@@ -953,6 +1035,7 @@ class App {
       if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
       const pose = POSES.find((p) => this.settings.poses.keys[p.id] && this.settings.poses.keys[p.id] === e.key.toLowerCase());
       if (pose) this.togglePose(pose.id);
+      else if (e.key.toLowerCase() === 'b') this.hotkey(AWAY.id);
     });
   }
   status(text, level = 'ok', quiet = false) {

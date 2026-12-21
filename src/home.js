@@ -4,6 +4,7 @@ import { FaceTracker } from './tracking.js';
 import { Mic } from './audio.js';
 import { ITEMS_HTML, mountItems } from './home-items.js';
 import { POSES } from './poses.js';
+import { ALERTS } from './reactions.js';
 
 /** The built-in poses' names on the Início screen. */
 const POSE_NAMES = {
@@ -119,10 +120,52 @@ ${ITEMS_HTML}
       <div class="home-step-head"><h2>Poses</h2><span class="home-state" id="home-pose-state"></span></div>
       <div class="home-poses" id="home-poses" role="group" aria-label="Poses prontas"></div>
       <p class="home-note">Clique de novo para soltar. No teclado, a tecla aparece no canto de cada botão.</p>
+      <label class="home-check" id="home-global-row" hidden><input type="checkbox" id="home-global" aria-describedby="home-global-note"> Atalhos durante o jogo</label>
+      <p class="home-note" id="home-global-note" hidden>Ctrl+Alt com a tecla da pose funciona com qualquer programa na frente. Ctrl+Alt+B é o Já volto e Ctrl+Alt+C calibra. No Stream Deck, use uma ação de tecla de atalho.</p>
+    </section>
+
+    <section class="home-step" data-step="away">
+      <div class="home-step-head"><h2>Já volto</h2><span class="home-state" id="home-away-state"></span></div>
+      <p class="home-note">O modelo dorme em pé, de boca fechada, enquanto você sai. A tecla B liga e desliga.</p>
+      <div class="home-inline"><button type="button" id="home-away" aria-pressed="false">Já volto</button></div>
+      <div class="home-field">
+        <label for="home-away-text">Balão enquanto dorme</label>
+        <input id="home-away-text" type="text" maxlength="60" placeholder="Sem balão" autocomplete="off">
+      </div>
+      <div class="home-field">
+        <label for="home-away-after">Dormir sozinho quando eu sair da câmera</label>
+        <select id="home-away-after">
+          <option value="0">Nunca</option>
+          <option value="10">Depois de 10 segundos</option>
+          <option value="30">Depois de 30 segundos</option>
+          <option value="60">Depois de 1 minuto</option>
+          <option value="120">Depois de 2 minutos</option>
+        </select>
+      </div>
     </section>
 
     <section class="home-step" data-step="obs">
       <div class="home-step-head"><h2 translate="no">Streamlabs</h2><span class="home-state" id="home-obs-state"></span></div>
+      <div class="home-pair">
+        <div class="home-field">
+          <label for="home-frame">Enquadramento</label>
+          <select id="home-frame">
+            <option value="">Igual a esta janela</option>
+            <option value="head">Rosto</option>
+            <option value="upper">Meio corpo</option>
+            <option value="full">Corpo inteiro</option>
+          </select>
+        </div>
+        <div class="home-field">
+          <label for="home-turn">Virado para</label>
+          <select id="home-turn">
+            <option value="">Frente</option>
+            <option value="left">Esquerda</option>
+            <option value="right">Direita</option>
+          </select>
+        </div>
+      </div>
+      <p class="home-note" id="home-frame-note">Dá para usar um link diferente em cada cena, como rosto no jogo e corpo inteiro na conversa.</p>
       <div class="home-field">
         <label for="home-url">Link do overlay</label>
         <div class="home-inline">
@@ -132,11 +175,37 @@ ${ITEMS_HTML}
       </div>
       <ol class="home-howto">
         <li>No Streamlabs Desktop, clique em <b>+</b> em Fontes e escolha <b>Navegador</b>.</li>
-        <li>Cole o link e use 1920 × 1080.</li>
+        <li>Cole o link e use 1920 × 1080. Para um movimento mais suave, use FPS personalizado em 60.</li>
         <li>Deixe desmarcado <b>Desligar a fonte quando não estiver visível</b>.</li>
       </ol>
       <p class="home-note">Esta janela precisa ficar aberta durante a live, mesmo minimizada.</p>
       <button type="button" class="home-link" id="home-output">Abrir janela de saída (fundo verde, para Discord ou Zoom)</button>
+    </section>
+
+    <section class="home-step" data-step="alerts">
+      <div class="home-step-head"><h2>Alertas</h2><span class="home-state" id="home-alerts-state"></span></div>
+      <p class="home-note">O modelo faz uma pose e agradece num balão quando alguém segue, se inscreve, doa, manda bits ou faz raid.</p>
+      <form class="home-field" id="home-token-form">
+        <label for="home-token">Token do Streamlabs</label>
+        <div class="home-inline">
+          <input id="home-token" type="password" autocomplete="off" spellcheck="false" aria-describedby="home-token-note">
+          <button type="submit">Conectar</button>
+        </div>
+        <p class="home-note" id="home-token-note">Em <a href="https://streamlabs.com/dashboard#/settings/api-settings" target="_blank" rel="noopener noreferrer">streamlabs.com, API Settings</a>, abra API Tokens e copie <b translate="no">Your Socket API Token</b>. Ele é como uma senha: não mostre na live. Fica só neste computador.</p>
+      </form>
+      <button type="button" class="home-link" id="home-token-forget" hidden>Desconectar e apagar o token</button>
+      <label class="home-check"><input type="checkbox" id="home-react"> Reagir aos alertas</label>
+      <label class="home-check"><input type="checkbox" id="home-bubble"> Agradecer num balão com o nome da pessoa</label>
+      <div class="home-field">
+        <label for="home-react-seconds">Duração de cada reação <span class="home-hint" id="home-react-time"></span></label>
+        <input id="home-react-seconds" type="range" min="2" max="15" step="1">
+      </div>
+      <div class="home-alerts" role="group" aria-label="Pose de cada alerta">
+        ${ALERTS.map((a) => `<label for="home-alert-${a.kind}">${a.label}</label>
+        <select id="home-alert-${a.kind}" data-alert="${a.kind}"><option value="">Sem pose</option>${POSES.map((p) => `<option value="${p.id}">${POSE_NAMES[p.id] || p.short}</option>`).join('')}</select>
+        <button type="button" data-test="${a.kind}" aria-label="Testar ${a.label}">Testar</button>`).join('')}
+      </div>
+      <p class="home-note">Os testes também aparecem no Streamlabs. A mensagem que a pessoa escreveu nunca aparece no balão.</p>
     </section>
     </div>
 
@@ -225,11 +294,48 @@ ${ITEMS_HTML}
   $('home-designer').addEventListener('click', () => app.studio.toggle(true));
   $('home-painter').addEventListener('click', () => app.editor.toggle(true));
 
+  // ---- Já volto and the shortcuts that work during a game (desktop app only)
+  $('home-away').addEventListener('click', () => { app.setAway(!app.away); refresh(); });
+  $('home-away-text').addEventListener('input', (e) => { s.stream.awayText = e.target.value; app.save(); });
+  $('home-away-after').addEventListener('change', (e) => { s.stream.awayAfter = Number(e.target.value); app.save(); });
+  $('home-global-row').hidden = $('home-global-note').hidden = !window.desktop?.setHotkeys;
+  $('home-global').addEventListener('change', (e) => { s.stream.globalKeys = e.target.checked; app.save(); });
+
+  // ---- Streamlabs alerts
+  const saveToken = async (method, token) => {
+    try {
+      const r = await fetch('/api/streamlabs', { method, body: token && JSON.stringify({ token }) });
+      if (r.status === 400) return app.toast('Isso não parece um token. Copie de novo no Streamlabs, sem espaços no meio.', true);
+      if (!r.ok) throw new Error(r.status);
+    } catch { app.toast('Não consegui salvar o token. Feche e abra o app e tente de novo.', true); }
+  };
+  $('home-token-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const token = $('home-token').value.trim();
+    if (!token) return $('home-token').focus();
+    $('home-token').value = '';   // never left on screen
+    await saveToken('PUT', token);
+  });
+  $('home-token-forget').addEventListener('click', () => saveToken('DELETE'));
+  $('home-react').addEventListener('change', (e) => { s.stream.reactions = e.target.checked; app.save(); });
+  $('home-bubble').addEventListener('change', (e) => { s.stream.bubble = e.target.checked; app.save(); });
+  const showSeconds = () => { $('home-react-time').textContent = `${s.stream.seconds} s`; };
+  bindRange($('home-react-seconds'), () => s.stream.seconds, (v) => { s.stream.seconds = v; showSeconds(); });
+  for (const sel of root.querySelectorAll('[data-alert]')) sel.addEventListener('change', () => { s.stream.poses[sel.dataset.alert] = sel.value; app.save(); });
+  for (const b of root.querySelectorAll('[data-test]')) b.addEventListener('click', () => app.reactions.push({ kind: b.dataset.test, ...ALERTS.find((a) => a.kind === b.dataset.test).sample }, s, true));
+
   // ---- Streamlabs
-  $('home-url').value = app.overlayUrl;
+  const linkUrl = () => {
+    const cam = $('home-frame').value, turn = $('home-turn').value;
+    return app.overlayUrl + (cam ? `?cam=${cam}${turn ? `&turn=${turn}` : ''}` : '');
+  };
+  const showLink = () => { $('home-turn').disabled = !$('home-frame').value; $('home-url').value = linkUrl(); };
+  $('home-frame').addEventListener('change', showLink);
+  $('home-turn').addEventListener('change', showLink);
+  showLink();
   $('home-url').addEventListener('focus', (e) => e.target.select());
   $('home-copy').addEventListener('click', async () => {
-    await app.copyOverlayUrl();
+    await app.copyOverlayUrl(linkUrl());
     const b = $('home-copy');
     b.textContent = 'Copiado';
     setTimeout(() => { b.textContent = 'Copiar link'; }, 1600);
@@ -325,6 +431,8 @@ ${ITEMS_HTML}
       const k = b.querySelector('kbd');
       if (k.textContent !== (key || '').toUpperCase()) k.textContent = (key || '').toUpperCase();
     }
+    $('home-away').setAttribute('aria-pressed', String(app.away));
+    setState('home-away-state', app.away ? 'ok' : 'off', app.away ? 'Dormindo' : 'Acordado');
     const active = POSES.find((p) => p.id === app.poses.active);
     setState('home-pose-state', active ? 'ok' : 'off', active ? POSE_NAMES[active.id] || active.short : 'Nenhuma');
   };
@@ -359,9 +467,25 @@ ${ITEMS_HTML}
     const faceText = !rig.useEyes ? 'Pixels da skin' : rig.unfitted ? 'Olhos não encontrados' : 'Olhos animados';
     setState('home-face-state', !rig.useEyes ? 'off' : rig.unfitted ? 'warn' : 'ok', faceText);
 
-    const linked = app.link?.connected;
-    setState('home-obs-state', !linked ? 'err' : app.overlays ? 'ok' : 'off',
-      !linked ? 'Servidor fora do ar' : app.overlays ? 'Streamlabs conectado' : 'Aguardando o Streamlabs…');
+    const linked = app.link?.connected, { fps, live } = app.overlayReport();
+    const blind = live && !camOn;   // on air with a model that doesn't move
+    setState('home-obs-state', !linked ? 'err' : !app.overlays ? 'off' : blind ? 'warn' : 'ok',
+      !linked ? 'Servidor fora do ar' : !app.overlays ? 'Aguardando o Streamlabs…' : blind ? 'Ao vivo sem câmera'
+        : `${live ? 'Ao vivo' : 'Streamlabs conectado'}${fps ? ` · ${fps} fps` : ''}`);
+
+    const st = s.stream, alerts = linked ? app.streamlabs : 'off';
+    setState('home-alerts-state', { off: 'off', connecting: 'warn', on: 'ok', 'bad-token': 'err' }[alerts],
+      { off: 'Desconectado', connecting: 'Conectando…', on: 'Conectado', 'bad-token': 'Token recusado' }[alerts]);
+    $('home-token-form').hidden = alerts === 'on' || alerts === 'connecting';
+    $('home-token-forget').hidden = alerts === 'off';
+    $('home-react').checked = st.reactions;
+    $('home-bubble').checked = st.bubble;
+    showSeconds();
+    for (const sel of root.querySelectorAll('[data-alert]')) if (document.activeElement !== sel) sel.value = st.poses[sel.dataset.alert];
+    $('home-global').checked = st.globalKeys;
+    if (document.activeElement !== $('home-away-text')) $('home-away-text').value = st.awayText;
+    const after = $('home-away-after');
+    if (document.activeElement !== after) after.value = [...after.options].some((o) => +o.value === st.awayAfter) ? st.awayAfter : 30;
 
     tier.value = PERF_TIERS[s.perf.tier] ? s.perf.tier : 'custom';
     for (const r of root.querySelectorAll('input[type=range]')) r._sync?.();

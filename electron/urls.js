@@ -12,4 +12,9 @@ function isOutputWindow(url, origin) {
   return u.pathname === '/overlay' && u.searchParams.has('green');
 }
 
-module.exports = { sameOrigin, isOutputWindow };
+/** True for a link to the app's overlay page, with or without its own framing (?cam=...). */
+function isOverlay(url, origin) {
+  return sameOrigin(url, origin) && new URL(url).pathname === '/overlay';
+}
+
+module.exports = { sameOrigin, isOutputWindow, isOverlay };
