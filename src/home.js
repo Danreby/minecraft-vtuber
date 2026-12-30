@@ -4,7 +4,8 @@ import { FaceTracker } from './tracking.js';
 import { Mic } from './audio.js';
 import { ITEMS_HTML, mountItems } from './home-items.js';
 import { POSES } from './poses.js';
-import { ALERTS } from './reactions.js';
+import { ALERTS, thanks } from './reactions.js';
+import { ACTIONS, COMMANDS, channelName } from './chat.js';
 
 /** The built-in poses' names on the Início screen. */
 const POSE_NAMES = {
@@ -119,9 +120,17 @@ ${ITEMS_HTML}
     <section class="home-step" data-step="poses">
       <div class="home-step-head"><h2>Poses</h2><span class="home-state" id="home-pose-state"></span></div>
       <div class="home-poses" id="home-poses" role="group" aria-label="Poses prontas"></div>
-      <p class="home-note">Clique de novo para soltar. No teclado, a tecla aparece no canto de cada botão.</p>
+      <p class="home-note">Cada pose toca uma vez e termina sozinha. Clique de novo para parar antes. No teclado, a tecla aparece no canto de cada botão.</p>
       <label class="home-check" id="home-global-row" hidden><input type="checkbox" id="home-global" aria-describedby="home-global-note"> Atalhos durante o jogo</label>
       <p class="home-note" id="home-global-note" hidden>Ctrl+Alt com a tecla da pose funciona com qualquer programa na frente. Ctrl+Alt+B é o Já volto e Ctrl+Alt+C calibra. No Stream Deck, use uma ação de tecla de atalho.</p>
+      <div class="home-field">
+        <label for="home-action">Link para Stream Deck e outros programas</label>
+        <div class="home-inline">
+          <select id="home-action">${Object.entries(ACTIONS).map(([id, name]) => `<option value="${name}">${POSE_NAMES[id] || { away: 'Já volto', calibrate: 'Calibrar' }[id]}</option>`).join('')}</select>
+          <button type="button" id="home-action-copy">Copiar link</button>
+        </div>
+        <p class="home-note">Quando o programa abre o link, o modelo faz a ação. No Stream Deck, use Site com a opção de abrir em segundo plano.</p>
+      </div>
     </section>
 
     <section class="home-step" data-step="away">
@@ -206,6 +215,36 @@ ${ITEMS_HTML}
         <button type="button" data-test="${a.kind}" aria-label="Testar ${a.label}">Testar</button>`).join('')}
       </div>
       <p class="home-note">Os testes também aparecem no Streamlabs. A mensagem que a pessoa escreveu nunca aparece no balão.</p>
+      <details class="home-adjust">
+        <summary>Escrever meus textos</summary>
+        <div class="home-adjust-body">
+        <p class="home-note">Use <b>{nome}</b>, <b>{valor}</b> e <b>{quantidade}</b>. Em branco, vale o texto de exemplo.</p>
+        ${ALERTS.map((a) => `<div class="home-field"><label for="home-text-${a.kind}">${a.label}</label>
+        <input id="home-text-${a.kind}" data-text="${a.kind}" type="text" maxlength="80" autocomplete="off" placeholder="${thanks({ ...a.sample, kind: a.kind, name: '{nome}', amount: a.sample.amount && '{valor}', count: a.sample.count && '{quantidade}' })}"></div>`).join('')}
+        </div>
+      </details>
+    </section>
+
+    <section class="home-step" data-step="chat">
+      <div class="home-step-head"><h2>Chat</h2><span class="home-state" id="home-chat-state"></span></div>
+      <p class="home-note">Quem está assistindo digita um comando no chat da Twitch e o modelo faz a pose. Não precisa de senha nem token.</p>
+      <form class="home-field" id="home-chat-form">
+        <label for="home-channel">Seu canal da Twitch</label>
+        <div class="home-inline">
+          <input id="home-channel" type="text" autocomplete="off" spellcheck="false" placeholder="twitch.tv/seucanal">
+          <button type="submit" id="home-chat-toggle">Conectar</button>
+        </div>
+      </form>
+      <div class="home-field">
+        <label for="home-chat-wait">Espera entre dois comandos</label>
+        <select id="home-chat-wait">
+          <option value="5">5 segundos</option>
+          <option value="10">10 segundos</option>
+          <option value="30">30 segundos</option>
+          <option value="60">1 minuto</option>
+        </select>
+      </div>
+      <p class="home-note" id="home-commands" translate="no">${Object.values(COMMANDS).map((c) => `!${c}`).join(' ')}</p>
     </section>
     </div>
 
@@ -301,7 +340,20 @@ ${ITEMS_HTML}
   $('home-global-row').hidden = $('home-global-note').hidden = !window.desktop?.setHotkeys;
   $('home-global').addEventListener('change', (e) => { s.stream.globalKeys = e.target.checked; app.save(); });
 
+  $('home-action-copy').addEventListener('click', () => app.copyLink(`${location.origin}/api/acao/${$('home-action').value}`, 'Cole na ação do outro programa.'));
+
+  // ---- Chat commands
+  $('home-chat-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const field = $('home-channel'), name = s.stream.chatChannel ? '' : channelName(field.value);
+    if (!s.stream.chatChannel && !name) { app.toast('Digite o nome do canal, como aparece depois de twitch.tv/', true); return field.focus(); }
+    s.stream.chatChannel = name;
+    app.save(); refresh();
+  });
+  $('home-chat-wait').addEventListener('change', (e) => { s.stream.chatWait = Number(e.target.value); app.save(); });
+
   // ---- Streamlabs alerts
+  for (const f of root.querySelectorAll('[data-text]')) f.addEventListener('input', () => { s.stream.texts[f.dataset.text] = f.value; app.save(); });
   const saveToken = async (method, token) => {
     try {
       const r = await fetch('/api/streamlabs', { method, body: token && JSON.stringify({ token }) });
@@ -420,7 +472,7 @@ ${ITEMS_HTML}
     el.textContent = text;
   }
 
-  // ---- Poses: one button per built-in pose; the avatar holds it until pressed again.
+  // ---- Poses: one button per built-in pose.
   const poseList = $('home-poses');
   poseList.innerHTML = POSES.map((p) => `<button type="button" class="home-pose" data-pose="${p.id}" aria-pressed="false"><span>${POSE_NAMES[p.id] || p.short}</span><kbd></kbd></button>`).join('');
   poseList.addEventListener('click', (e) => { const id = e.target.closest('[data-pose]')?.dataset.pose; if (id) app.togglePose(id); });
@@ -483,6 +535,15 @@ ${ITEMS_HTML}
     showSeconds();
     for (const sel of root.querySelectorAll('[data-alert]')) if (document.activeElement !== sel) sel.value = st.poses[sel.dataset.alert];
     $('home-global').checked = st.globalKeys;
+    for (const f of root.querySelectorAll('[data-text]')) if (document.activeElement !== f) f.value = st.texts[f.dataset.text];
+    const chat = app.chat.status, field = $('home-channel');
+    setState('home-chat-state', { off: 'off', connecting: 'warn', on: 'ok', 'not-found': 'err' }[chat],
+      { off: 'Desligado', connecting: 'Conectando…', on: 'Lendo o chat', 'not-found': 'Canal não encontrado' }[chat]);
+    field.readOnly = !!st.chatChannel;
+    if (st.chatChannel) field.value = st.chatChannel;
+    $('home-chat-toggle').textContent = st.chatChannel ? 'Desligar' : 'Conectar';
+    const wait = $('home-chat-wait');
+    if (document.activeElement !== wait) wait.value = [...wait.options].some((o) => +o.value === st.chatWait) ? st.chatWait : 10;
     if (document.activeElement !== $('home-away-text')) $('home-away-text').value = st.awayText;
     const after = $('home-away-after');
     if (document.activeElement !== after) after.value = [...after.options].some((o) => +o.value === st.awayAfter) ? st.awayAfter : 30;

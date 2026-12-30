@@ -50,15 +50,19 @@ test('shortcuts that work during a game, links per scene, and the token kept enc
     await win.waitForTimeout(500);
     assert.deepStrictEqual(await registered(['1', 'B', 'C']), [false, false, false]);
 
-    const old = await app.evaluate(({ clipboard }) => clipboard.readText());
-    try {
-      await win.selectOption('#home-frame', 'head');
-      await win.click('#home-copy');
-      await win.waitForTimeout(300);
-      assert.strictEqual(await app.evaluate(({ clipboard }) => clipboard.readText()), 'http://localhost:8417/overlay?cam=head');
-      await win.evaluate(() => window.desktop.copyOverlayUrl('https://evil.example/overlay'));
-      assert.strictEqual(await app.evaluate(({ clipboard }) => clipboard.readText()), 'http://localhost:8417/overlay');
-    } finally { await app.evaluate(({ clipboard }, t) => clipboard.writeText(t), old); }
+    // A stand-in for the clipboard: yours is left alone, and a locked screen doesn't matter.
+    await app.evaluate(({ clipboard }) => { clipboard.writeText = (t) => { globalThis.copied = t; }; });
+    const copied = () => app.evaluate(() => globalThis.copied);
+    await win.selectOption('#home-frame', 'head');
+    await win.click('#home-copy');
+    await win.waitForTimeout(300);
+    assert.strictEqual(await copied(), 'http://localhost:8417/overlay?cam=head');
+    await win.selectOption('#home-action', 'aplaudir');
+    await win.click('#home-action-copy');
+    await win.waitForTimeout(300);
+    assert.strictEqual(await copied(), 'http://localhost:8417/api/acao/aplaudir');
+    await win.evaluate(() => window.desktop.copyOverlayUrl('https://evil.example/overlay'));
+    assert.strictEqual(await copied(), 'http://localhost:8417/overlay');
 
     await win.fill('#home-token', 'pretend-token-1234567890');
     await win.click('#home-token-form button');

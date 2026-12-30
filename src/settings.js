@@ -1,6 +1,7 @@
 import { CATALOG } from './items/catalog.js';
 import { MAX_CUSTOM } from './items/png.js';
 import { POSES } from './poses.js';
+import { channelName } from './chat.js';
 import { RIG_DEFAULTS } from './facerig.js';
 // All user-adjustable settings, with defaults. Persisted to localStorage.
 const KEY = 'mcvt.settings.v1';
@@ -125,10 +126,13 @@ export const DEFAULTS = () => ({
   stream: {
     reactions: true,         // react to alerts once Streamlabs is connected
     poses: { follow: 'wave', sub: 'cheer', donation: 'heart', bits: 'clap', raid: 'dance' },   // alert -> pose id ('' = none)
+    texts: { follow: '', sub: '', donation: '', bits: '', raid: '' },   // your own words for the bubble ('' = the built-in ones)
     bubble: true,            // thank them in a speech bubble
     seconds: 5,              // how long each reaction lasts
     awayText: 'Já volto!',   // the bubble while asleep ('' = none)
     awayAfter: 0,            // seconds without a face before it falls asleep by itself, 0 = never
+    chatChannel: '',         // Twitch channel whose chat can ask for poses (!aplaudir), '' = off
+    chatWait: 10,            // seconds between two chat commands
     globalKeys: false,       // desktop app: Ctrl+Alt+key works while a game has focus
   },
   obs: {
@@ -253,6 +257,9 @@ function cleanStream(st) {
   return {
     ...st,
     poses: Object.fromEntries(Object.entries(d.poses).map(([kind, def]) => [kind, ids.has(st.poses?.[kind]) ? st.poses[kind] : def])),
+    texts: Object.fromEntries(Object.keys(d.texts).map((kind) => [kind, typeof st.texts?.[kind] === 'string' ? st.texts[kind].slice(0, 80) : ''])),
+    chatChannel: channelName(st.chatChannel),
+    chatWait: range(st.chatWait, 0, 300, d.chatWait),
     seconds: range(st.seconds, 2, 15, d.seconds),
     awayAfter: range(st.awayAfter, 0, 600, d.awayAfter),
     awayText: typeof st.awayText === 'string' ? st.awayText.slice(0, 60) : d.awayText,

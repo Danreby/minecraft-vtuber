@@ -1,6 +1,8 @@
 // The avatar's reactions to stream alerts: a preset pose and a thank-you in a speech bubble, one alert
 // at a time. Alerts come from the server (streamlabs.js) or from the Início screen's test buttons.
 
+import { AWAY } from './poses.js';
+
 /** The alerts it reacts to. sample: what the test button sends. */
 export const ALERTS = [
   { kind: 'follow', label: 'Novo seguidor', sample: { name: 'Steve', count: 0 } },
@@ -13,8 +15,12 @@ const KINDS = new Set(ALERTS.map((a) => a.kind));
 const GAP = 500;         // ms at rest between two reactions
 const MAX_QUEUE = 12;    // waiting reactions; past this, follows go first, then the oldest
 
-/** The words in the bubble. others: how many more people followed at the same time. */
-export function thanks({ kind, name, amount, count = 0, gift }, others = 0) {
+/** The words in the bubble. others: how many more people followed at the same time. own: your words, with {nome}, {valor} and {quantidade}. */
+export function thanks({ kind, name, amount, count = 0, gift }, others = 0, own = '') {
+  if (own.trim() && !gift) {
+    const words = { nome: others ? `${name} e mais ${others}` : name, valor: amount || '', quantidade: count || '' };
+    return own.replace(/\{(nome|valor|quantidade)\}/g, (_, k) => words[k]).replace(/\s+/g, ' ').trim();
+  }
   if (kind === 'follow') return others ? `Valeu pelo follow, ${name} e mais ${others}!` : `Valeu pelo follow, ${name}!`;
   if (kind === 'sub' && gift) return count > 1 ? `${name} deu ${count} inscrições de presente!` : `${name} deu uma inscrição de presente!`;
   if (kind === 'sub') return count > 1 ? `Valeu pelos ${count} meses de inscrição, ${name}!` : `Valeu pela inscrição, ${name}!`;
@@ -46,15 +52,15 @@ export class Reactions {
   update(now, settings) {
     const st = settings.stream;
     if (this.now && now >= this.now.until) {
-      // Back to the pose it interrupted, unless you chose another one meanwhile (see release).
-      if (this.now.pose) this.poses.set(this.now.before);
+      // Back to sleep if it woke the avatar up. A gesture still playing ends by itself.
+      if (this.now.pose && this.now.before) this.poses.set(this.now.before);
       this.now = null;
       this.restUntil = now + GAP;
     }
     if (this.now || !this.queue.length || now < this.restUntil) return;
     const { alert, others } = this.queue.shift();
     const pose = st.poses[alert.kind] || null;
-    this.now = { text: thanks(alert, others), pose, before: this.poses.active, until: now + st.seconds * 1000 };
+    this.now = { text: thanks(alert, others, st.texts[alert.kind]), pose, before: this.poses.active === AWAY.id ? AWAY.id : null, until: now + st.seconds * 1000 };
     if (pose) this.poses.set(pose);
   }
 

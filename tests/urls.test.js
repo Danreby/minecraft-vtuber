@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { sameOrigin, isOutputWindow, isOverlay } = require('../electron/urls.js');
+const { sameOrigin, isOutputWindow, isAppLink } = require('../electron/urls.js');
 
 const ORIGIN = 'http://localhost:8417';
 
@@ -16,11 +16,13 @@ test('rejects look-alike hosts and ports', () => {
   assert.strictEqual(sameOrigin('not a url', ORIGIN), false);
 });
 
-test('only links to the app\'s overlay are copied', () => {
-  assert.strictEqual(isOverlay('http://localhost:8417/overlay?cam=head&turn=left', ORIGIN), true);
-  assert.strictEqual(isOverlay('http://localhost:8417/', ORIGIN), false);
-  assert.strictEqual(isOverlay('http://evil.com/overlay', ORIGIN), false);
-  assert.strictEqual(isOverlay(undefined, ORIGIN), false);
+test('only the app\'s own links are copied', () => {
+  assert.strictEqual(isAppLink('http://localhost:8417/overlay?cam=head&turn=left', ORIGIN), true);
+  assert.strictEqual(isAppLink('http://localhost:8417/api/acao/aplaudir', ORIGIN), true);
+  assert.strictEqual(isAppLink('http://localhost:8417/api/state', ORIGIN), false);
+  assert.strictEqual(isAppLink('http://localhost:8417/', ORIGIN), false);
+  assert.strictEqual(isAppLink('http://evil.com/overlay', ORIGIN), false);
+  assert.strictEqual(isAppLink(undefined, ORIGIN), false);
 });
 
 test('only the app\'s own green overlay opens as the output window', () => {
