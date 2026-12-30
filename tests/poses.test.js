@@ -159,25 +159,6 @@ test('no pose moves the mouth: it stays with your voice', () => {
   }
 });
 
-test('every pose says something with the eyes, and gives them back', () => {
-  for (const def of P.POSES) {
-    const player = new P.PosePlayer();
-    player.toggle(def.id);
-    let most = 0;
-    run(player, def.once, { each: (p) => { most = Math.max(most, ...Object.values(p.eyes || {}).map(Math.abs)); } });
-    assert.ok(most > 0.5, `${def.id}: ${most.toFixed(2)}`);
-    const p = run(player, 1.5);
-    assert.equal(p.eyes, undefined, def.id); assert.equal(p.lidL, 0, def.id);
-  }
-});
-
-test('the flex ends with a wink: one eye only', () => {
-  const player = new P.PosePlayer();
-  player.toggle('flex');
-  const p = run(player, 2.55);
-  assert.ok(p.lidL > 0.8 && p.lidR < 0.2, `${p.lidL} ${p.lidR}`);
-});
-
 test('the clap is a few claps, not an endless one', () => {
   const player = new P.PosePlayer();
   player.toggle('clap');

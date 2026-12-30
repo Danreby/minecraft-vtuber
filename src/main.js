@@ -389,7 +389,7 @@ class App {
     });
     p.t += dt;
     if (r) {
-      p.bubble = r.bubble; p.eyes = r.eyes;
+      p.bubble = r.bubble;
       for (const k of ['headYaw', 'headPitch', 'headRoll', 'lean', 'blinkL', 'blinkR', 'mouthLevel', 'gaze', 'gazeX', 'gazeY', 'lidL', 'lidR', 'eyesTracked', 'browL', 'browR', 'browTiltL', 'browTiltR', 'smile', 'talk']) p[k] = r[k] ?? 0;
       this.rig.setHand('left', !!r.hands?.left.closed);
       this.rig.setHand('right', !!r.hands?.right.closed);

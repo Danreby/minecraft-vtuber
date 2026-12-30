@@ -86,7 +86,6 @@ export function packPose(p, t) {
     legs: p.legs && { left: leg(p.legs.left), right: leg(p.legs.right) },
     torso: torso(p.torso),
     bubble: p.bubble || undefined,
-    eyes: p.eyes && Object.fromEntries(Object.entries(p.eyes).map(([k, v]) => [k, +v.toFixed(3)])),
     body: p.body && { x: +p.body.x.toFixed(3), y: +p.body.y.toFixed(3), yaw: p.body.yaw, pitch: p.body.pitch, q: p.body.q.toArray() },
   };
 }

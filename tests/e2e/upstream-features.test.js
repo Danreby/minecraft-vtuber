@@ -43,8 +43,7 @@ test('a pose reaches the overlay without a hop, and lets go of its button by its
   await page.click('#home-poses [data-pose="cheer"]');
   await overlay.waitForFunction(() => app.remotePose?.arms?.right?.w > 0.9, null, { timeout: 15000, polling: 20 });
   assert.ok(await overlay.evaluate(() => Math.abs(app.avatar.groups.torso.position.y - 12) < 0.3), 'hips stay at 12');
-  // The eyes smile there too, and the mouth stays shut.
-  await overlay.waitForFunction(() => app._rp?.eyes?.happy > 0.8 && app._rp.mouthLevel === 0, null, { timeout: 15000, polling: 20 });
+  assert.strictEqual(await overlay.evaluate(() => app._rp.mouthLevel), 0, 'the mouth stays shut');
   await page.click('#home-poses [data-pose="bow"]');
   assert.strictEqual(await page.getAttribute('#home-poses [data-pose="bow"]', 'aria-pressed'), 'true');
   await page.waitForFunction(() => document.querySelector('#home-poses [data-pose="bow"]').getAttribute('aria-pressed') === 'false', null, { timeout: 20000 });

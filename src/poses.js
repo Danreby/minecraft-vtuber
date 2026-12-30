@@ -24,14 +24,13 @@ const flip = (v) => [-v[0], v[1], v[2]];
 // z: towards the camera). Shoulders are at (∓6, 10, 0), the head spans y 12..20 and an arm reaches 10.
 //
 // The rule: one clear gesture with the arms and the head, played once. The hips and feet stay still;
-// only the bow and the dance move the torso. The eyes carry the feeling; the mouth is left to your voice.
+// only the bow and the dance move the torso. The mouth is left to your voice.
 //
 // at(t) returns any of:
 //   right / left   { hand: [x, y, z], elbow: [x, y, z] }  where the hand goes, and which way the elbow points
 //   body           { x, y, pitch, yaw, roll }  hips offset and torso turn: + leans forward / to screen right / to screen left
 //   head           { pitch, yaw, roll }  added to the tracked head: + looks down / screen right / tilts screen left
-//   lids 0..1 (1 = shut) or [left, right] for a wink, gaze [x, y] -1..1 (+ = screen right, down)
-//   eyes { wide, happy, heart 0..1, slant -1..1 }  wide open / smiling shut (^ ^) / heart pupils / upper lids + worried, - determined
+//   lids 0..1 (1 = shut), gaze [x, y] -1..1 (+ = screen right, down)
 // free: the arms that give way to tracking (the other one acts out a pose only while the camera can't see it).
 // still: how much of the tracked head movement to hold back (hands on the face need it).
 // once: the pose ends by itself after this many seconds.
@@ -43,7 +42,6 @@ export const POSES = [
       return {
         right: { hand: [-10.2 + 2.8 * swing, 17 - 0.5 * swing * swing, 3], elbow: [-1, -0.7, -0.1] },
         head: { roll: 0.15 * ramp(t, 0.1, 0.5), pitch: -0.05, yaw: -0.06 },
-        eyes: { wide: 0.5 * hold(t, 0.1, 0.3, 0.6, 0.75), happy: hold(t, 0.65, 0.8, 1.7, 1.85) },
       };
     } },
 
@@ -54,8 +52,7 @@ export const POSES = [
       return {
         right: hand, left: hand, mirror: true,
         head: { pitch: -0.14 * back, yaw: 0.07 * sin(t - 0.8, 1.1) * hold(t, 0.8, 1, 1.6, 2) },
-        gaze: [0, 0], lids: hold(t, 1.05, 1.1, 1.13, 1.2) + hold(t, 1.3, 1.35, 1.38, 1.45),   // blinks twice: is this real?
-        eyes: { wide: back, slant: 0.35 * back },
+        gaze: [0, 0],
       };
     } },
 
@@ -67,7 +64,7 @@ export const POSES = [
       return {
         right: hand, left: hand, mirror: true,
         head: { pitch: -0.15 + 0.1 * pump, roll: 0.07 * ramp(t, 0.9, 1.2) },
-        eyes: { wide: 0.7 * hold(t, 0.1, 0.25, 0.6, 0.7), happy: hold(t, 0.62, 0.75, 1.75, 1.9) },
+        lids: 0.35 * hold(t, 0.9, 1.05, 1.7, 2),
       };
     } },
 
@@ -79,7 +76,7 @@ export const POSES = [
       return {
         right: hand, left: hand, mirror: true,
         head: { roll: -0.16 * ramp(t, 0.5, 1), pitch: 0.04 },
-        gaze: [0, 0], eyes: { heart: give * (0.86 + 0.14 * sin(t - 1, 1.8)), wide: 0.3 * give },   // hearts, beating
+        lids: hold(t, 0.9, 1.05, 1.9, 2.1),
       };
     } },
 
@@ -91,20 +88,18 @@ export const POSES = [
         right: { hand: [-2.6, 11.2 - 0.8 * tap, 6.6 + 0.6 * tap], elbow: [-0.25, -1, 0.1] },
         left: { hand: [-0.6, 5.6, 4.8], elbow: [0.8, -1, 0.1] },   // folded across, under the elbow
         head: { pitch: -0.08 * (1 - got), yaw: 0.17 * (1 - got), roll: 0.11 * (1 - got) },
-        gaze: [0.75 * (1 - got), -0.8 * (1 - got)], lids: [0.1 * (1 - got), 0.45 * (1 - got) * ramp(t, 0.3, 0.6)],
-        eyes: { wide: 0.8 * got, slant: 0.3 * (1 - got) },
+        gaze: [0.75 * (1 - got), -0.8 * (1 - got)], lids: 0.15 * (1 - got),
       };
     } },
 
   { id: 'facepalm', short: 'Facepalm', label: 'Facepalm', key: '6', free: 'left', still: 0.8, once: 2.6,
     at(t) {
       // The hand comes up, meets the face, and one slow "no".
-      const peek = hold(t, 1.9, 2.05, 2.4, 2.6);   // one eye opens to see if it is over
       const hit = ramp(t, 0.2, 0.42), no = sin(t - 0.8, 0.75) * hold(t, 0.8, 1, 1.9, 2.3);
       return {
         right: { hand: [mix(-8, 0.5 + 0.6 * no, hit), mix(13.5, 14.8, hit), mix(6, 7.1, hit)], elbow: [-0.7, -1, 0.1] },
         head: { pitch: 0.18 * hit, yaw: 0.11 * no - 0.12 * hit, roll: 0.07 * hit },
-        lids: [ramp(t, 0.18, 0.34) - 0.7 * peek, ramp(t, 0.18, 0.34)], gaze: [0, 0], eyes: { slant: 0.8 * hit },
+        lids: ramp(t, 0.18, 0.34),
       };
     } },
 
@@ -115,7 +110,7 @@ export const POSES = [
       return {
         right: hand, left: hand, mirror: true,
         head: { roll: 0.22 * u, yaw: 0.1 * u, pitch: -0.03 * u },
-        gaze: [-0.8 * u, -0.6 * u], eyes: { slant: 0.9 * u, wide: 0.35 * u },
+        gaze: [-0.6 * u, -0.5 * u], lids: 0.2 * u,
       };
     } },
 
@@ -128,7 +123,6 @@ export const POSES = [
       return {
         right: arm(-1), left: arm(1),
         head: { pitch: 0.05 - 0.06 * open, roll: 0.1 * ramp(t, 0.2, 0.7) },
-        eyes: { wide: 0.45 * hold(t, 0.1, 0.3, 0.7, 0.85), happy: hold(t, 0.75, 0.9, 2.1, 2.25) },
       };
     } },
 
@@ -139,7 +133,7 @@ export const POSES = [
         right: { hand: [mix(-5, -0.8, go), mix(8, 15.4, go), mix(6, 7, go)], elbow: [-1, mix(-1, 0.1, go), 0.2] },
         left: { hand: [mix(5, 14.1, go), mix(8, 15.8, go), mix(6, 0.8, go)], elbow: [0.3, -1, -0.3] },
         head: { pitch: 0.36 * go, yaw: -0.33 * go, roll: 0.16 * go },
-        lids: go, eyes: { slant: -0.8 * go },
+        lids: go,
       };
     } },
 
@@ -155,21 +149,19 @@ export const POSES = [
         right: arm(-1), left: arm(1),
         body: { roll: 0.05 * s, yaw: 0.09 * s },
         head: { roll: -0.13 * s, pitch: 0.05 * Math.cos(Math.PI * beat) },
-        gaze: [0.8 * s, -0.35 * Math.abs(s)],   // the eyes follow the fist that is up
-        eyes: { wide: 0.3, happy: hold(t, 2.45, 2.6, 4, 4.15) },
+        lids: hold(t, 2.8, 3, 3.9, 4.1),
       };
     } },
 
   { id: 'flex', short: 'Flex', label: 'Flex (biceps)', key: '-', still: 0.2, once: 2.8,
     at(t) {
-      // Both arms up, one squeeze, a proud look at the right one, a wink.
+      // Both arms up, one squeeze, a proud look at the right one.
       const squeeze = hold(t, 0.6, 0.8, 1.2, 1.5), look = hold(t, 0.9, 1.2, 2.1, 2.5);
       const hand = { hand: [-10.2 + 1.6 * squeeze, 16.2 + 0.4 * squeeze, 1.6], elbow: [-1, -0.15, 0] };
       return {
         right: hand, left: hand, mirror: true,
         head: { yaw: -0.4 * look, pitch: -0.06, roll: 0.07 * look },
-        gaze: [-0.9 * look, 0], lids: [0.2 * squeeze + hold(t, 2.3, 2.38, 2.6, 2.7), 0.2 * squeeze],
-        eyes: { slant: -0.9 * ramp(t, 0.2, 0.5) },
+        gaze: [-0.7 * look, 0], lids: 0.12 + 0.18 * squeeze,
       };
     } },
 
@@ -181,7 +173,7 @@ export const POSES = [
         left: { hand: [8, 0.8, -0.5], elbow: [0.3, 0.3, -1] },
         body: { pitch: 0.5 * down },
         head: { pitch: 0.24 * down },
-        lids: hold(t, 0.4, 0.6, 1.6, 1.85), eyes: { happy: hold(t, 1.95, 2.1, 2.4, 2.55) },
+        lids: hold(t, 0.5, 0.7, 1.6, 1.9),
       };
     } },
 ];
@@ -311,8 +303,7 @@ export class PosePlayer {
     this.arms = { left: arm(), right: arm() };
     this.body = { x: new Spring(15, 0.7), y: new Spring(26, 0.62), pitch: new Spring(12, 0.9), yaw: new Spring(12, 0.85), roll: new Spring(12, 0.85) };
     this.head = { pitch: new Spring(14, 0.75), yaw: new Spring(12, 0.8), roll: new Spring(11, 0.7) };
-    this.lids = { L: new Spring(30, 1), R: new Spring(30, 1) };
-    this.eyes = { wide: new Spring(26, 0.65), happy: new Spring(30, 1), heart: new Spring(24, 0.6), slant: new Spring(24, 0.9) };
+    this.lids = new Spring(30, 1);
     this.gaze = { x: new Spring(22, 0.8), y: new Spring(22, 0.8) };
     const joint = (k) => ({ q: new THREE.Quaternion(), [k]: new THREE.Quaternion(), w: 0, seen: false });
     this.out = {
@@ -404,13 +395,10 @@ export class PosePlayer {
     }
 
     // Eyes
-    const eyes = pose.eyes = {}, fe = f.eyes || {};
-    for (const key of Object.keys(this.eyes)) eyes[key] = this.eyes[key].step(fe[key] || 0, dt) * k;
-    for (const [i, s] of ['L', 'R'].entries()) {
-      const lid = clamp01(this.lids[s].step((Array.isArray(f.lids) ? f.lids[i] : f.lids) || 0, dt)) * k;
-      pose['lid' + s] = Math.max(tracked['lid' + s] ?? (tracked['blink' + s] ? 1 : 0), lid);
-      if (Math.max(lid, eyes.happy) > 0.6) pose['blink' + s] = true;   // skins without moving eyelids
-    }
+    const lid = clamp01(this.lids.step(f.lids || 0, dt)) * k;
+    pose.lidL = Math.max(tracked.lidL ?? (tracked.blinkL ? 1 : 0), lid);
+    pose.lidR = Math.max(tracked.lidR ?? (tracked.blinkR ? 1 : 0), lid);
+    if (lid > 0.6) pose.blinkL = pose.blinkR = true;   // skins without moving eyelids
     const gx = this.gaze.x.step(f.gaze?.[0] || 0, dt), gy = this.gaze.y.step(f.gaze?.[1] || 0, dt);
     if (f.gaze) {
       pose.gazeX = mix(tracked.gazeX || 0, gx, k); pose.gazeY = mix(tracked.gazeY || 0, gy, k);
@@ -431,6 +419,6 @@ export class PosePlayer {
       if (tr?.w > 0.01) { s.q.set(_q.copy(_torso).invert().multiply(tr.q)); s.qe.set(tr.qe); }
       else { s.q.set(REST); s.qe.set(REST_ELBOW); }
     }
-    for (const s of [...Object.values(this.body), ...Object.values(this.head), ...Object.values(this.lids), ...Object.values(this.eyes), ...Object.values(this.gaze)]) s.set(0);
+    for (const s of [...Object.values(this.body), ...Object.values(this.head), this.lids, ...Object.values(this.gaze)]) s.set(0);
   }
 }
