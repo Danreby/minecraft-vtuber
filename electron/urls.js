@@ -12,9 +12,9 @@ function isOutputWindow(url, origin) {
   return u.pathname === '/overlay' && u.searchParams.has('green');
 }
 
-/** True for a link to the app's overlay page, with or without its own framing (?cam=...). */
-function isOverlay(url, origin) {
-  return sameOrigin(url, origin) && new URL(url).pathname === '/overlay';
+/** True for the links the app offers to copy: the overlay page (?cam=...) and the actions for a Stream Deck. */
+function isAppLink(url, origin) {
+  return sameOrigin(url, origin) && /^\/(overlay|api\/acao\/[a-z]+)$/.test(new URL(url).pathname);
 }
 
-module.exports = { sameOrigin, isOutputWindow, isOverlay };
+module.exports = { sameOrigin, isOutputWindow, isAppLink };

@@ -2,7 +2,7 @@
 // window, which keeps tracking at full speed when a fullscreen game covers it.
 // The OBS / Streamlabs overlay stays at http://localhost:8417/overlay.
 const { app, BrowserWindow, Tray, Menu, dialog, clipboard, session, shell, nativeImage, globalShortcut, safeStorage } = require('electron');
-const { sameOrigin, isOutputWindow, isOverlay } = require('./urls.js');
+const { sameOrigin, isOutputWindow, isAppLink } = require('./urls.js');
 const path = require('path');
 const fs = require('fs');
 const { start } = require('../server.js');
@@ -170,7 +170,7 @@ app.on('will-quit', () => { globalShortcut.unregisterAll(); server?.close(); });
 
 // IPC from the preload.
 const { ipcMain } = require('electron');
-ipcMain.handle('copy-overlay-url', (_e, url) => clipboard.writeText(isOverlay(url, ORIGIN) ? url : OVERLAY_URL));
+ipcMain.handle('copy-overlay-url', (_e, url) => clipboard.writeText(isAppLink(url, ORIGIN) ? url : OVERLAY_URL));
 // Shortcuts that work while a game has focus: [[key, id], ...] become Ctrl+Alt+key. Returns the keys Windows refused.
 ipcMain.handle('set-hotkeys', (e, list) => {
   if (!win || e.sender !== win.webContents || !Array.isArray(list)) return [];

@@ -19,17 +19,34 @@ test('says thanks in Portuguese', () => {
   assert.equal(t({ kind: 'raid', name: 'Ana', count: 0 }), 'Raid de Ana!');
 });
 
-test('an alert plays its pose and bubble, then goes back to the pose you had', () => {
+test('an alert plays its pose and bubble, then goes back to sleep if you were away', () => {
   const { poses, r, s } = setup();
-  poses.set('think');
+  poses.set('away');
   r.push({ kind: 'donation', name: 'Ana', amount: 'R$ 5' }, s);
   r.update(0, s);
   assert.equal(poses.active, 'heart');
   assert.match(r.text(s), /R\$ 5, Ana/);
   r.update(4999, s); assert.equal(poses.active, 'heart');
   r.update(5000, s);
-  assert.equal(poses.active, 'think');
+  assert.equal(poses.active, 'away');
   assert.equal(r.text(s), '');
+});
+
+test('a reaction never replays the gesture it interrupted', () => {
+  const { poses, r, s } = setup();
+  poses.set('think');
+  r.push(follow('Ana'), s); r.update(0, s);
+  poses.set(null);   // the wave ended by itself
+  r.update(5000, s);
+  assert.equal(poses.active, null);
+});
+
+test('your own words fill in the name, amount and number', () => {
+  assert.equal(R.thanks(follow('Ana'), 0, 'Chegou {nome}!'), 'Chegou Ana!');
+  assert.equal(R.thanks(follow('Ana'), 2, 'Chegou {nome}!'), 'Chegou Ana e mais 2!');
+  assert.equal(R.thanks({ kind: 'donation', name: '{valor}$&', amount: 'R$ 5' }, 0, '{nome} mandou {valor}'), '{valor}$& mandou R$ 5');
+  assert.equal(R.thanks({ kind: 'sub', name: 'Ana', count: 5, gift: true }, 0, 'Oi {nome}'), 'Ana deu 5 inscrições de presente!');
+  assert.equal(R.thanks(follow('Ana'), 0, '  '), 'Valeu pelo follow, Ana!');
 });
 
 test('a pose you pick during a reaction stays', () => {
@@ -111,7 +128,8 @@ test('the nap shuts the eyes and holds the head, and is not one of the listed po
 test('stream settings from a file are cleaned', () => {
   const d = S.DEFAULTS().stream;
   assert.deepEqual(S.mergeImported({}).stream, d);
-  const s = S.mergeImported({ stream: { seconds: 999, awayAfter: 'x', awayText: 'y'.repeat(500), poses: { follow: 'nope', sub: '', raid: 'dab' } } }).stream;
+  const s = S.mergeImported({ stream: { seconds: 999, awayAfter: 'x', awayText: 'y'.repeat(500), poses: { follow: 'nope', sub: '', raid: 'dab' }, texts: { follow: 'z'.repeat(99), sub: 5 }, chatChannel: 'https://twitch.tv/Ana', chatWait: -3 } }).stream;
+  assert.deepEqual([s.texts.follow.length, s.texts.sub, s.chatChannel, s.chatWait], [80, '', 'ana', 0]);
   assert.equal(s.seconds, 15);
   assert.equal(s.awayAfter, 0);
   assert.equal(s.awayText.length, 60);

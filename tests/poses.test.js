@@ -78,9 +78,9 @@ test('clapping hands meet', () => {
   const player = new P.PosePlayer();
   player.toggle('clap');
   let min = 99, max = 0;
-  run(player, 4, { each: (p, t) => { if (t < 1) return; const d = handAt(p, 'left').distanceTo(handAt(p, 'right')); min = Math.min(min, d); max = Math.max(max, d); } });
+  run(player, 2.2, { each: (p, t) => { if (t < 0.6) return; const d = handAt(p, 'left').distanceTo(handAt(p, 'right')); min = Math.min(min, d); max = Math.max(max, d); } });
   assert.ok(min > 2.4 && min < 4.6, `closest ${min.toFixed(2)} px (an arm is 4 wide)`);
-  assert.ok(max > 8, `widest ${max.toFixed(2)}`);
+  assert.ok(max > 7, `widest ${max.toFixed(2)}`);
 });
 
 test('the feet stay planted while the hips move, and leave the ground on a jump', () => {
@@ -120,28 +120,82 @@ test('a hand the pose can spare stays yours while the camera sees it', () => {
   assert.ok(p.arms.right.q.angleTo(pose.arms.right.q) > 1, 'right arm waves');
 });
 
-test('the bow ends by itself; other poses stay on', () => {
+test('every pose plays once and ends by itself; only the nap stays on', () => {
+  for (const def of P.POSES) {
+    const player = new P.PosePlayer();
+    player.toggle(def.id);
+    run(player, def.once - 0.1);
+    assert.equal(player.active, def.id);
+    assert.ok(def.once <= 5, `${def.id} is short`);
+    run(player, 1);
+    assert.equal(player.active, null, def.id); assert.equal(player.def, null, def.id);
+  }
   const player = new P.PosePlayer();
-  player.toggle('bow');
-  run(player, 2.8);
-  assert.equal(player.active, 'bow');
-  run(player, 1);
-  assert.equal(player.active, null); assert.equal(player.def, null);
-  player.toggle('think');
+  player.toggle('away');
   run(player, 30);
-  assert.equal(player.active, 'think');
+  assert.equal(player.active, 'away');
 });
 
-test('the tracked pose is not changed, and the overlay gets the body', async () => {
+test('no pose hops or moves the feet; only the bow and the dance turn the torso', () => {
+  for (const def of P.POSES) {
+    const player = new P.PosePlayer();
+    player.toggle(def.id);
+    let turn = 0, legs = 0;
+    run(player, def.once + 1, { each: (p) => {
+      if (!p.body) return;
+      assert.equal(p.body.y, 0, def.id); assert.equal(p.body.x, 0, def.id);
+      turn = Math.max(turn, p.body.q.angleTo(Q())); legs = Math.max(legs, p.legs.left.w);
+    } });
+    assert.equal(legs, 0, `${def.id}: legs left alone`);
+    assert.equal(turn > 0.01, ['bow', 'dance'].includes(def.id), `${def.id}: torso turned ${turn.toFixed(3)}`);
+  }
+});
+
+test('no pose moves the mouth: it stays with your voice', () => {
+  for (const def of [...P.POSES, P.AWAY]) for (const mouthLevel of [0, 1]) {
+    const player = new P.PosePlayer();
+    player.toggle(def.id);
+    run(player, 5, { pose: tracked({ mouthLevel, talk: 0.3 }), each: (p) => { assert.equal(p.mouthLevel, mouthLevel, def.id); assert.equal(p.talk, 0.3, def.id); } });
+  }
+});
+
+test('every pose says something with the eyes, and gives them back', () => {
+  for (const def of P.POSES) {
+    const player = new P.PosePlayer();
+    player.toggle(def.id);
+    let most = 0;
+    run(player, def.once, { each: (p) => { most = Math.max(most, ...Object.values(p.eyes || {}).map(Math.abs)); } });
+    assert.ok(most > 0.5, `${def.id}: ${most.toFixed(2)}`);
+    const p = run(player, 1.5);
+    assert.equal(p.eyes, undefined, def.id); assert.equal(p.lidL, 0, def.id);
+  }
+});
+
+test('the flex ends with a wink: one eye only', () => {
+  const player = new P.PosePlayer();
+  player.toggle('flex');
+  const p = run(player, 2.55);
+  assert.ok(p.lidL > 0.8 && p.lidR < 0.2, `${p.lidL} ${p.lidR}`);
+});
+
+test('the clap is a few claps, not an endless one', () => {
+  const player = new P.PosePlayer();
+  player.toggle('clap');
+  let claps = 0, was = false;
+  run(player, 10, { each: (p) => { const near = p.arms.left.w > 0.9 && handAt(p, 'left').distanceTo(handAt(p, 'right')) < 4.8; if (near && !was) claps++; was = near; } });
+  assert.ok(claps >= 4 && claps <= 6, `${claps} claps`);
+});
+
+test('the tracked pose is not changed, and the overlay gets the torso', async () => {
   const { packPose } = await import('../src/sync.js');
   const pose = tracked(), copy = JSON.stringify(pose);
   const player = new P.PosePlayer();
-  player.toggle('cheer');
-  const p = run(player, 0.45, { pose });
+  player.toggle('bow');
+  const p = run(player, 1.3, { pose });
   assert.equal(JSON.stringify(pose), copy);
   const sent = JSON.parse(JSON.stringify(packPose({ ...p, talk: 0 }, 1)));
   assert.equal(sent.body.q.length, 4);
-  assert.ok(sent.body.y > 1, `in the air: ${sent.body.y}`);
+  assert.ok(sent.body.q[0] > 0.1, `leaning: ${sent.body.q}`);
 });
 
 test('every pose has its own key, and none uses H or C', () => {

@@ -96,7 +96,42 @@ test('a pasted token is cleared from the screen and never reaches the settings',
   assert.equal(await page.isVisible('#home-token-form'), true);
 });
 
-test('no page errors', () => { assert.deepEqual(errors.filter((e) => !/404|XNNPACK/.test(e)), []); });
+test('your own words show in the bubble', async () => {
+  await page.click('[data-step="alerts"] summary');
+  await page.fill('#home-text-raid', 'Invasão de {nome}: {quantidade}!');
+  await page.click('[data-test="raid"]');
+  await says(overlay, 'Invasão de Steve: 25!');
+  await page.waitForFunction(() => !app.reactions.now && !app.poses.def, null, { timeout: 20000 });
+});
+
+test('a link from another program plays a pose, once', async () => {
+  await page.selectOption('#home-action', 'aplaudir');
+  await page.click('#home-action-copy');
+  const link = await page.evaluate(() => navigator.clipboard.readText());
+  assert.equal(link, `${b.base}/api/acao/aplaudir`);
+  assert.equal((await fetch(link)).status, 204);
+  await page.waitForFunction(() => app.poses.active === 'clap', null, { timeout: 5000 });
+  await page.waitForFunction(() => app.poses.active === null, null, { timeout: 15000 });
+});
+
+test('the chat asks for poses, but not over an alert or a nap', async () => {
+  await page.evaluate(() => { app.chat.url = 'ws://127.0.0.1:9/'; });   // never the real Twitch
+  await page.fill('#home-channel', 'https://www.twitch.tv/MeuCanal');
+  await page.click('#home-chat-toggle');
+  assert.equal(await page.evaluate(() => app.settings.stream.chatChannel), 'meucanal');
+  assert.equal(await page.textContent('#home-chat-toggle'), 'Desligar');
+  const say = (cmd) => page.evaluate((c) => { app.chat.lastAt = -Infinity; app.chat.read(`:ana!ana@x PRIVMSG #meucanal :!${c}`); return app.poses.active; }, cmd);
+  assert.equal(await say('dab'), 'dab');
+  assert.equal(await say('acenar'), 'dab', 'one at a time');
+  await page.waitForFunction(() => !app.poses.active, null, { timeout: 15000 });
+  await page.click('#home-away');
+  assert.equal(await say('acenar'), 'away');
+  await page.click('#home-away');
+  await page.click('#home-chat-toggle');
+  assert.deepEqual(await page.evaluate(() => [app.settings.stream.chatChannel, app.chat.status]), ['', 'off']);
+});
+
+test('no page errors', () => { assert.deepEqual(errors.filter((e) => !/404|XNNPACK|127\.0\.0\.1:9/.test(e)), []); });
 
 test('no two elements share an id', async () => {
   assert.deepEqual(await page.evaluate(() => { const ids = [...document.querySelectorAll('[id]')].map((e) => e.id); return ids.filter((id, i) => ids.indexOf(id) !== i); }), []);

@@ -12,3 +12,9 @@ test('packPose sends the hand state to the overlay', async () => {
   });
   assert.deepStrictEqual(m.hands, { left: { closed: true, seen: true }, right: { closed: false, seen: false } });
 });
+
+test('packPose sends the expression of the eyes, only while a pose has one', async () => {
+  const { packPose } = await import('../src/sync.js');
+  assert.deepStrictEqual(packPose({ eyes: { wide: 0.12345, slant: -1 } }).eyes, { wide: 0.123, slant: -1 });
+  assert.strictEqual(packPose({}).eyes, undefined);
+});

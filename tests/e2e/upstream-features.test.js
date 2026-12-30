@@ -35,14 +35,16 @@ test('key 1 waves, the Início button shows it, and pressing again lets go', asy
   assert.ok(off.w < 0.05, `arm back down: w ${off.w}`);
 });
 
-test('a whole-body pose reaches the overlay, and the bow lets go of its button by itself', async () => {
+test('a pose reaches the overlay without a hop, and lets go of its button by itself', async () => {
   const overlay = await b.context.newPage();
   await overlay.goto(`${b.base}/overlay`);
   await overlay.waitForFunction(() => window.app?.avatar?.groups, null, { timeout: 30000 });
   await page.bringToFront();
   await page.click('#home-poses [data-pose="cheer"]');
-  // Hips rest at 12; a jump takes them well above that.
-  await overlay.waitForFunction(() => app.avatar.groups.torso.position.y > 13.5, null, { timeout: 15000, polling: 20 });
+  await overlay.waitForFunction(() => app.remotePose?.arms?.right?.w > 0.9, null, { timeout: 15000, polling: 20 });
+  assert.ok(await overlay.evaluate(() => Math.abs(app.avatar.groups.torso.position.y - 12) < 0.3), 'hips stay at 12');
+  // The eyes smile there too, and the mouth stays shut.
+  await overlay.waitForFunction(() => app._rp?.eyes?.happy > 0.8 && app._rp.mouthLevel === 0, null, { timeout: 15000, polling: 20 });
   await page.click('#home-poses [data-pose="bow"]');
   assert.strictEqual(await page.getAttribute('#home-poses [data-pose="bow"]', 'aria-pressed'), 'true');
   await page.waitForFunction(() => document.querySelector('#home-poses [data-pose="bow"]').getAttribute('aria-pressed') === 'false', null, { timeout: 20000 });

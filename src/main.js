@@ -24,6 +24,7 @@ import { drawOverlay, drawBody } from './overlay.js';
 import { ArmFilter } from './arms.js';
 import { PosePlayer, POSES, AWAY } from './poses.js';
 import { Reactions } from './reactions.js';
+import { ChatCommands, actionId } from './chat.js';
 import { AwayWatch } from './away.js';
 import { SpeechBubble } from './bubble.js';
 import { Background, loadBackgroundFile, saveBackgroundFile } from './background.js';
@@ -69,6 +70,7 @@ class App {
     this.armFilter = new ArmFilter();
     this.poses = new PosePlayer();   // preset poses (keys 1-9, 0, -, =), blended over tracking
     this.reactions = new Reactions(this.poses);   // to Streamlabs alerts
+    this.chat = new ChatCommands({ onPose: (id) => this.chatPose(id), onStatus: () => this.home?.refresh() });
     this.awayWatch = new AwayWatch();
     this.bubble = new SpeechBubble();
     this.streamlabs = 'off';             // alerts connection: off | connecting | on | bad-token
@@ -138,6 +140,7 @@ class App {
     this.showAdvanced(false);   // the home screen covers the basics; everything else is behind "Avançado"
     this.setupInput();
     this.syncHotkeys();
+    this.syncChat();
     window.desktop?.onHotkey?.((id) => this.hotkey(id));
     this.setupBackgroundTicks();
     // Desktop app: it says when the window is minimised, in the tray or behind a game.
@@ -164,6 +167,7 @@ class App {
       if (m.type === 'overlays') { this.overlays = m.count; this.obsStatus?.(); this.home?.refresh(); }
       if (m.type === 'closed') { this.overlays = 0; this.overlayStats.clear(); this.obsStatus?.(); this.home?.refresh(); }
       if (m.type === 'streamlabs') { this.streamlabs = m.status; this.home?.refresh(); }
+      if (m.type === 'action') this.hotkey(actionId(m.name));
       if (m.type === 'alert') this.reactions.push(m.alert, this.settings);
       if (m.type === 'overlay-status') this.overlayStats.set(m.id, { fps: m.fps, live: m.live, at: performance.now() });
       return;
@@ -244,13 +248,14 @@ class App {
 
   /** The OBS overlay URL, and copying it (or one with its own camera, see linkView). */
   get overlayUrl() { return `${location.origin}/overlay`; }
-  async copyOverlayUrl(url = this.overlayUrl) {
+  copyOverlayUrl(url = this.overlayUrl) { return this.copyLink(url, 'No Streamlabs, adicione uma fonte Navegador e cole.'); }
+  async copyLink(url, next) {
     try {
       if (window.desktop?.copyOverlayUrl) await window.desktop.copyOverlayUrl(url);
       else await navigator.clipboard.writeText(url);
-      this.toast(`Link copiado: ${url}. No Streamlabs, adicione uma fonte Navegador e cole.`);
+      this.toast(`Link copiado: ${url}. ${next}`);
     }
-    catch { prompt('Copie este link para uma fonte Navegador do Streamlabs/OBS:', url); }
+    catch { prompt(`Copie este link. ${next}`, url); }
   }
 
   /**
@@ -325,7 +330,7 @@ class App {
     pose = this.poses.apply(pose, this.settings, dt);
     if (this.shownPose !== this.poses.active) this.poseChanged();   // some poses end by themselves
     const asleep = this.poses.active === AWAY.id;
-    if (this.settings.audio.mouthOff || asleep) pose = { ...pose, mouthLevel: 0, talk: 0 };   // poses can open it too
+    if (this.settings.audio.mouthOff || asleep) pose = { ...pose, mouthLevel: 0, talk: 0 };
     const forced = this.editor.previewState();
     if (forced) pose = { ...pose, blinkR: forced.eyeR, blinkL: forced.eyeL, mouthLevel: forced.mouth, gaze: forced.gaze || 0, talk: 0 };
     pose = this.studio.apply(pose);   // the Face designer's test sliders, while it is open
@@ -384,7 +389,7 @@ class App {
     });
     p.t += dt;
     if (r) {
-      p.bubble = r.bubble;
+      p.bubble = r.bubble; p.eyes = r.eyes;
       for (const k of ['headYaw', 'headPitch', 'headRoll', 'lean', 'blinkL', 'blinkR', 'mouthLevel', 'gaze', 'gazeX', 'gazeY', 'lidL', 'lidR', 'eyesTracked', 'browL', 'browR', 'browTiltL', 'browTiltR', 'smile', 'talk']) p[k] = r[k] ?? 0;
       this.rig.setHand('left', !!r.hands?.left.closed);
       this.rig.setHand('right', !!r.hands?.right.closed);
@@ -630,7 +635,7 @@ class App {
     return { ...pose, blinkL: true, blinkR: true };
   }
 
-  /** Preset poses: a key or the panel button turns one on; again (or another pose) turns it off. */
+  /** Preset poses: a key or the panel button plays one; again stops it early. */
   togglePose(id) {
     this.reactions.release();
     this.poses.toggle(id);
@@ -646,7 +651,16 @@ class App {
     this.poseChanged();
   }
 
-  /** Something asked for by keyboard: a pose id, 'away' or 'calibrate'. */
+  /** A viewer asked for a pose: never over a reaction, another pose or your nap. */
+  chatPose(id) {
+    if (this.poses.active || this.reactions.now || this.reactions.queue.length) return false;
+    this.poses.set(id);
+    this.poseChanged();
+    return true;
+  }
+  syncChat() { this.chat.set(this.settings.stream.chatChannel, this.settings.stream.chatWait); }
+
+  /** Something asked for by keyboard or a link: a pose id, 'away' or 'calibrate'. */
   hotkey(id) {
     if (id === 'calibrate') this.calibrate();
     else if (id === AWAY.id) this.setAway(!this.away);
@@ -690,6 +704,7 @@ class App {
     saveSettings(this.settings);
     this.pushState();
     this.syncHotkeys();
+    this.syncChat();
     $('preview').classList.toggle('mirror', this.settings.tracking.mirror);
   }
 

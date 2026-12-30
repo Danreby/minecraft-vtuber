@@ -112,6 +112,8 @@ export function rigInput(pose, eyes) {
     gx: clamp(eyes ? eyes.x : pose.gazeX), gy: -clamp(eyes ? eyes.y : pose.gazeY) || 0,   // || 0: no -0
     browL: clamp(pose.browL), browR: clamp(pose.browR), tiltL: clamp(pose.browTiltL), tiltR: clamp(pose.browTiltR), smile: clamp(pose.smile),
     lidL: lid('L'), lidR: lid('R'),
+    // The expression of a preset pose (poses.js).
+    wide: Math.max(0, clamp(pose.eyes?.wide)), happy: Math.max(0, clamp(pose.eyes?.happy)), heart: Math.max(0, clamp(pose.eyes?.heart)), slant: clamp(pose.eyes?.slant),
     level: pose.mouthLevel || 0, open: Math.max(num(pose.talk), pose.mouthLevel === 2 ? 0.75 : 0),
   };
 }
@@ -185,11 +187,28 @@ export function partBox(rig, s, part) {
   return at(part === 'closed' ? S.closed : e, e.x, e.y);
 }
 
+const HEART = sprite(['.##.##.', '#o#####', '#######', '.#####.', '..###..', '...#...'], { '#': '#ff3b5c', o: '#ffd0d8' });
+const STEPS = 8;   // blocks across a slanted lid or a smiling eye, so they stay pixel art
+
+/** An eye smiled shut: a dark ^ as wide as the eye. */
+function drawSmile(ctx, eye) {
+  const [x, y, w, h] = box(eye.x, eye.y, eye.w, Math.min(1, Math.max(0.6, eye.h * 0.5))), t = Math.round(RES * 0.4);
+  ctx.fillStyle = DARK;
+  for (let i = 0; i < STEPS; i++) {
+    const a = Math.round((w * i) / STEPS), b = Math.round((w * (i + 1)) / STEPS), side = Math.abs(((i + 0.5) / STEPS) * 2 - 1);
+    ctx.fillRect(x + a, y + Math.round((h - t) * side ** 1.5), b - a, t);
+  }
+}
+
 function drawEye(ctx, rig, s, input) {
-  const S = sideOf(rig, s), { eye, pupil, brow, closed } = S;
+  const S = sideOf(rig, s), { pupil: P0, brow, closed } = S, { wide = 0, happy = 0, heart = 0, slant = 0 } = input;
   const lid = input['lid' + s];
+  // Wide open: a taller eye around a smaller pupil.
+  const eye = { ...S.eye, w: S.eye.w * (1 + 0.1 * wide), h: S.eye.h * (1 + 0.35 * wide) };
+  const small = (1 - 0.3 * wide) * (1 - heart), pupil = { ...P0, show: P0.show && small > 0.05, w: P0.w * small, h: P0.h * small };
   const eyeLid = rig.blink === 'none' ? 0 : lid;
-  if (rig.blink === 'swap' ? eyeLid > 0.5 : eyeLid > 0.95) put(ctx, closed.sprite, eye.x, eye.y, closed.w, closed.h, closed.flip);
+  if (happy > 0.6 && rig.blink !== 'none') drawSmile(ctx, S.eye);
+  else if (rig.blink === 'swap' ? eyeLid > 0.5 : eyeLid > 0.95) put(ctx, closed.sprite, eye.x, eye.y, closed.w, closed.h, closed.flip);
   else {
     // Work only in the area the eye and its pupil cover (plus a texel for softened edges), not the whole layer.
     // A pupil may have more room on one side of its eye than the other (as the floating irises do).
@@ -213,22 +232,29 @@ function drawEye(ctx, rig, s, input) {
         L.drawImage(P.canvas, ...r, ...r);
       }
     }
-    if (rig.blink === 'lid' && eyeLid > 0) {
-      const down = Math.round(e[3] * eyeLid);
-      L.clearRect(e[0], e[1], e[2], down);
-      // The lid's edge, like the floating eyes' lash: a dark line just above what is still open, inside the eye's shape.
-      if (rig.lash !== false && down > 0 && down < e[3]) {
-        const t = Math.min(e[3] - down, Math.max(1, Math.round(RES * 0.2)));
-        L.save();
-        L.globalCompositeOperation = 'source-atop';   // only over the eye and pupil that are drawn
-        L.fillStyle = DARK;
-        L.fillRect(e[0], e[1] + down, e[2], t);
-        L.restore();
+    if (rig.blink === 'lid' && (eyeLid > 0 || Math.abs(slant) > 0.02)) {
+      const n = Math.abs(slant) > 0.02 ? STEPS : 1;
+      for (let i = 0; i < n; i++) {
+        // A slanted lid hangs lower at the nose (determined) or at the outer end (worried).
+        const xn = ((i + 0.5) / n) * 2 - 1, toNose = (s === 'R' ? 1 + xn : 1 - xn) / 2;
+        const down = Math.round(e[3] * Math.min(1, eyeLid + (n > 1 ? 0.55 * Math.abs(slant) * (slant < 0 ? toNose : 1 - toNose) : 0)));
+        const x = e[0] + Math.round((e[2] * i) / n), w = e[0] + Math.round((e[2] * (i + 1)) / n) - x;
+        L.clearRect(x, e[1], w, down);
+        // The lid's edge, like the floating eyes' lash: a dark line just above what is still open, inside the eye's shape.
+        if (rig.lash !== false && down > 0 && down < e[3]) {
+          const t = Math.min(e[3] - down, Math.max(1, Math.round(RES * 0.2)));
+          L.save();
+          L.globalCompositeOperation = 'source-atop';   // only over the eye and pupil that are drawn
+          L.fillStyle = DARK;
+          L.fillRect(x, e[1] + down, w, t);
+          L.restore();
+        }
       }
     }
     ctx.drawImage(L.canvas, ...r, ...r);
+    if (heart > 0.05) { const size = Math.min(2.2, 1.1 * Math.max(eye.w, eye.h)) * heart; put(ctx, HEART, S.eye.x, S.eye.y, size, size * 0.86 * (1 - eyeLid)); }
   }
-  if (brow.show) drawBrow(ctx, rig, s, eye, brow, input, lid);
+  if (brow.show) drawBrow(ctx, rig, s, S.eye, brow, input, lid);
 }
 
 /**
@@ -237,7 +263,8 @@ function drawEye(ctx, rig, s, input) {
  * column, the way pixel-art brows are drawn at an angle, instead of rotating (and blurring) the sprite.
  */
 function drawBrow(ctx, rig, s, eye, brow, input, lid) {
-  const b = input['brow' + s] || 0, tilt = (input['tilt' + s] || 0) * (brow.tilt ?? 0.8);
+  const lim = (v) => Math.max(-1, Math.min(1, v));
+  const b = lim((input['brow' + s] || 0) + 0.8 * (input.wide || 0)), tilt = lim((input['tilt' + s] || 0) + (input.slant || 0)) * (brow.tilt ?? 0.8);
   const y = eye.y + brow.dy - b * (b > 0 ? brow.raise : brow.lower) + lid * rig.browBlink;
   const x = eye.x + brow.dx;
   if (Math.abs(tilt) * RES < 0.5) return put(ctx, brow.sprite, x, y, brow.w, brow.h, brow.flip);

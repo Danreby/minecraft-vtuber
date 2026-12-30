@@ -198,6 +198,9 @@ function capeService(dataDir, get = httpsGet) {
   return { capeCatalog, handleCape };
 }
 
+// The names in src/chat.js (ACTIONS).
+const ACTIONS = new Set(['acenar', 'susto', 'comemorar', 'coracao', 'pensar', 'facepalm', 'seila', 'aplaudir', 'dab', 'dancar', 'muque', 'reverencia', 'javolto', 'calibrar']);
+
 /** Writes and WebSockets only from our own pages (blocks other websites from changing your setup). */
 function allowedOrigin(origin, port, requirePresent = false) {
   if (!origin) return !requirePresent;   // OBS and same-page requests may omit it
@@ -264,6 +267,16 @@ function start({ port = DEFAULT_PORT, dataDir = path.join(ROOT, 'data'), host = 
     });
   }
 
+  /** /api/acao/aplaudir, for Stream Deck, Streamer.bot and the like. A website you visit can't use it. */
+  function handleAction(req, res, name) {
+    const from = req.headers['sec-fetch-site'];
+    if ((from && from !== 'none' && from !== 'same-origin') || !allowedOrigin(req.headers.origin, actualPort)) return send(res, 403, 'Forbidden');
+    if (!ACTIONS.has(name)) return send(res, 404, `Ações: ${[...ACTIONS].join(', ')}`, 'text/plain; charset=utf-8');
+    if (![...wss.clients].some((c) => c.role === 'control')) return send(res, 503, 'O app está fechado', 'text/plain; charset=utf-8');
+    broadcast({ type: 'action', name }, null, 'control');
+    send(res, 204);
+  }
+
   // ---- Shared background image/video (raw bytes + content type) ---------------
   function handleBackground(req, res) {
     if (req.method === 'GET') {
@@ -314,6 +327,7 @@ function start({ port = DEFAULT_PORT, dataDir = path.join(ROOT, 'data'), host = 
       if (req.method !== 'GET') return send(res, 405);
       return serveFile(res, STATE_FILE, 'application/json');
     }
+    if (urlPath.startsWith('/api/acao/')) return handleAction(req, res, urlPath.slice('/api/acao/'.length));
     if (urlPath === '/api/streamlabs') return handleStreamlabs(req, res);
     if (urlPath === '/api/background') return handleBackground(req, res);
     if (urlPath === '/api/capes') {

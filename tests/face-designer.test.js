@@ -87,7 +87,7 @@ test('the pupils follow the floating eyes\' motion when there is one, the pose o
   assert.deepStrictEqual([plain.browL, plain.browR, plain.smile], [0.5, -1, 0.7]);
   const moved = rigInput(pose, { x: -0.8, y: 0.5, lid: { L: 0.3, R: 0.6 } });
   assert.deepStrictEqual([moved.gx, moved.gy, moved.lidL, moved.lidR], [-0.8, -0.5, 0.3, 0.6]);
-  assert.deepStrictEqual(rigInput({}), { gx: 0, gy: 0, browL: 0, browR: 0, tiltL: 0, tiltR: 0, smile: 0, lidL: 0, lidR: 0, level: 0, open: 0 });
+  assert.deepStrictEqual(rigInput({}), { gx: 0, gy: 0, browL: 0, browR: 0, tiltL: 0, tiltR: 0, smile: 0, lidL: 0, lidR: 0, wide: 0, happy: 0, heart: 0, slant: 0, level: 0, open: 0 });
 });
 
 test('a mirrored eye swaps its look ranges: more room on the left of one eye is on the right of the other', async () => {

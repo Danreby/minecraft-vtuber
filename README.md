@@ -47,9 +47,11 @@ Se o item aparecer com a mão aberta, ou não aparecer com o punho fechado, ajus
 
 ### Poses prontas
 
-A seção **Poses** do Início tem doze poses animadas: acenar, susto, comemorar, coração, pensando, mão na testa, sei lá, aplaudir, dab, dançar, muque e reverência. O corpo todo se mexe, e dá para trocar de uma pose para outra no meio do movimento. Clique numa para o modelo fazer a pose e clique de novo para soltar; a reverência termina sozinha. No teclado, use as teclas 1 a 9, 0, - e =. Em acenar, pensando e mão na testa, o braço esquerdo continua seguindo o seu enquanto a câmera o vê. Para trocar as teclas, vá em Avançado → Preset poses → Change keys. A pose também aparece no Streamlabs.
+A seção **Poses** do Início tem doze poses animadas: acenar, susto, comemorar, coração, pensando, mão na testa, sei lá, aplaudir, dab, dançar, muque e reverência. São gestos curtos, de braços e cabeça, que tocam uma vez e terminam sozinhos. Só a reverência e a dança mexem um pouco o tronco. A expressão vem dos olhos: eles sorriem fechados ao acenar e aplaudir, arregalam no susto, viram corações, piscam no muque. A boca fica livre para a sua voz. Se os olhos animados estiverem desligados, as poses só fecham os olhos da skin. Dá para trocar de uma pose para outra no meio do movimento, e clicar de novo para parar antes. No teclado, use as teclas 1 a 9, 0, - e =. Em acenar, pensando e mão na testa, o braço esquerdo continua seguindo o seu enquanto a câmera o vê. Para trocar as teclas, vá em Avançado → Preset poses → Change keys. A pose também aparece no Streamlabs.
 
 No app para Windows, marque **Atalhos durante o jogo** para usar Ctrl+Alt com a tecla da pose com qualquer programa na frente. Ctrl+Alt+B liga o Já volto e Ctrl+Alt+C calibra. No Stream Deck, use uma ação de tecla de atalho com essas combinações. Enquanto a opção está ligada, AltGr com essas teclas também aciona o atalho, porque o Windows trata AltGr como Ctrl+Alt.
+
+Outros programas também podem acionar as poses. Escolha a ação em **Link para Stream Deck e outros programas** e copie o link, como `http://localhost:8417/api/acao/aplaudir`. Quando o programa abre o link, o modelo faz a pose. No Stream Deck, use a ação Site com a opção de abrir em segundo plano. Os links só funcionam neste computador, com o app aberto.
 
 Outras opções do projeto original ficam no painel Avançado:
 - **Model → Hair motion:** a camada de fora da cabeça (cabelo, chapéu) balança um pouco quando você vira a cabeça.
@@ -97,9 +99,17 @@ O modelo faz uma pose e agradece num balão quando alguém segue, se inscreve, d
 2. No Início, em **Alertas**, cole o token e clique em **Conectar**. O estado muda para "Conectado".
 3. Escolha a pose de cada alerta e clique em **Testar** para ver como fica no Streamlabs.
 
-Os alertas esperam a vez, e os follows que chegam juntos viram um agradecimento só. O balão mostra o nome e o valor, nunca a mensagem que a pessoa escreveu. Se você escolher uma pose no meio de uma reação, a sua fica.
+Os alertas esperam a vez, e os follows que chegam juntos viram um agradecimento só. O balão mostra o nome e o valor, nunca a mensagem que a pessoa escreveu. Se você escolher uma pose no meio de uma reação, vale a sua.
+
+Em **Escrever meus textos** você troca as frases do balão. `{nome}`, `{valor}` e `{quantidade}` são preenchidos na hora. Inscrições de presente usam sempre a frase do app.
 
 O token fica só no seu computador, em `data/streamlabs.json`. O app para Windows o guarda criptografado; pelo `npm start`, ele fica em texto puro. Ele não entra no arquivo de Save / load settings.
+
+### Comandos no chat da Twitch
+
+Em **Chat**, digite o nome do seu canal e clique em **Conectar**. Quem está assistindo pode digitar `!acenar`, `!susto`, `!comemorar`, `!coracao`, `!pensar`, `!facepalm`, `!seila`, `!aplaudir`, `!dab`, `!dancar`, `!muque` ou `!reverencia`. O app só lê o chat, sem senha nem token, e nunca escreve nele.
+
+A espera entre dois comandos vale para o chat inteiro. Um comando não interrompe um alerta, outra pose nem o Já volto.
 
 ### Já volto
 
@@ -240,6 +250,9 @@ Notes:
 - **No webcam access in OBS:** OBS never touches your webcam for this, so it doesn't fight Discord or Zoom for the camera.
 - **One link per scene:** `/overlay?cam=head`, `upper` or `full` gives a source its own framing, and `&turn=left` or `&turn=right` turns the model to one side. These sources ignore the control page's camera.
 - **Streamlabs alerts:** paste your Socket API token under *Alertas* on the home screen and the model reacts to follows, subs, donations, bits and raids with a pose and a speech bubble. The token stays in `data/streamlabs.json`, encrypted by the desktop app and as plain text with `npm start`.
+- **Your own words:** each alert's bubble text can be changed, with `{nome}`, `{valor}` and `{quantidade}` filled in.
+- **Twitch chat commands:** enter your channel under *Chat* and viewers can type `!aplaudir`, `!dab` and so on. The app reads the chat anonymously and never writes to it.
+- **Stream Deck and other programs:** opening `http://localhost:8417/api/acao/aplaudir` plays a pose. `/api/acao/javolto` and `/api/acao/calibrar` work too. Websites can't use these links.
 - **Away:** press **B** and the model sleeps until you press it again. It can also fall asleep by itself when you leave the camera.
 - **Shared storage:** settings, skin, painted faces and background are also stored by the server in `data/`. That's how OBS, which has its own separate browser storage, gets them.
 
@@ -267,6 +280,7 @@ The webcam and mic turn back on automatically if they were on last time. Use *Sa
 - `src/ui.js`: the settings panel
 - `src/poses.js`: the built-in poses (wave, cheer, ...) blended over tracking
 - `streamlabs.js`: the connection to Streamlabs' alerts, and where its token is kept
+- `src/chat.js`: Twitch chat commands and the action names for other programs
 - `src/reactions.js` / `src/bubble.js` / `src/away.js`: poses for alerts, the speech bubble, and falling asleep when you leave
 - `src/nametag.js`: the nametag above the head
 - `src/fonts/Monocraft.ttf`: the Minecraft-style nametag font, [Monocraft](https://github.com/IdreesInc/Monocraft) by Idrees Hassan, licensed under the SIL Open Font License 1.1 (see `src/fonts/Monocraft-LICENSE.txt`)
